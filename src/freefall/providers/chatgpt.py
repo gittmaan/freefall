@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
+from ..user_group import is_private_group
 from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 TOOL_NAME = "freefall_commands"
@@ -185,26 +186,37 @@ def _candidate_dirs(home: Path) -> list[str]:
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
+    """Explain when this platform cannot establish executable ownership."""
+    if os.name == "nt":
+        try:
+            from . import windows_trust
+
+            if windows_trust.checks_available():
+                return None
+        except (ImportError, OSError, AttributeError):
+            pass
+        return "Freefall could not verify Windows ACL ownership needed to trust the Codex CLI."
     if not hasattr(os, "getuid"):
-        return (
-            "Freefall could not find a trusted Codex CLI because file ownership checks "
-            "are unavailable on this platform. Choose another provider."
-        )
+        return "Freefall could not verify file ownership needed to trust the Codex CLI. Choose another provider."
     return None
 
 
 def _safe_owner(path: Path) -> bool:
-    """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
+    """Owned by root or this user, not writable by others (or by a group that is not wheel/admin
+    or a group only this user is in, as under umask 002 with user private groups)."""
     if ownership_issue():
         return False
+    if os.name == "nt":
+        from . import windows_trust
+
+        return windows_trust.safe_owner(path)
     try:
         st = path.stat()
     except OSError:
         return False
     if st.st_uid not in (0, os.getuid()) or st.st_mode & 0o002:
         return False
-    return not (st.st_mode & 0o020) or st.st_gid in _TRUSTED_GIDS
+    return not (st.st_mode & 0o020) or st.st_gid in _TRUSTED_GIDS or is_private_group(st.st_gid)
 
 
 def trusted_executable(path: str | Path) -> str | None:
@@ -213,6 +225,8 @@ def trusted_executable(path: str | Path) -> str | None:
     and the file and folder a symlink points to. Else None."""
     p = Path(path)
     if not p.is_absolute():
+        return None
+    if os.name == "nt" and p.suffix.lower() != ".exe":
         return None
     try:
         real = p.resolve(strict=True)

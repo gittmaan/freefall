@@ -1038,7 +1038,9 @@ async def _run_async(args, cfg: Config) -> int:
         f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
-    capturer.start()
+    windows_voice = live and sys.platform == "win32" and (args.voice or args.voice_file)
+    if not windows_voice:
+        capturer.start()
 
     gate = SafetyGate(
         decider,
@@ -1050,7 +1052,7 @@ async def _run_async(args, cfg: Config) -> int:
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    tasks = TaskStore(":memory:" if windows_voice else Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
@@ -1078,10 +1080,64 @@ async def _run_async(args, cfg: Config) -> int:
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
+            draw=not windows_voice,
             dry_run=not live,
             show_events=not args.quiet,
         ),
     )
+
+    def new_voice_brain():
+        nonlocal brain, tasks, ring
+        tasks.close()
+        tasks = TaskStore(":memory:", session=tele.session_id)
+        ring = FrameRing(cfg.ring_size)
+        brain = Brain(
+            provider=provider,
+            decider=decider,
+            ring=ring,
+            executor=executor,
+            gate=gate,
+            clock=clock,
+            telemetry=tele,
+            tasks=tasks,
+            killswitch=killswitch,
+            printer=out,
+            cursor=cursor_position,
+            ax_chain=None,
+            config=BrainConfig(
+                max_turns=cfg.turns_for("drive"),
+                max_seconds=cfg.max_seconds,
+                max_tokens=cfg.max_tokens,
+                frames_per_turn=cfg.frames_per_turn,
+                app_response_timeout_s=cfg.app_response_timeout_s,
+                coordinate_space=cfg.coordinate_space,
+                language=cfg.stt_language,
+                draw=False,
+                dry_run=False,
+                show_events=not args.quiet,
+            ),
+        )
+        brain.user_idle = monitor.idle_for if monitor else None
+        return brain
+
+    async def voice_plan(text):
+        # Each task gets a fresh first frame. No continuous screen capture
+        # during local transcription, app launches or idle microphone time.
+        capture = Capturer(
+            make_backend(args.capture_backend, cfg.exclude_bundle_ids),
+            display,
+            clock,
+            ring,
+            fps=cfg.fps,
+            max_edge=cfg.max_edge,
+            jpeg_quality=cfg.jpeg_quality,
+            gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
+            on_capture_lost=capture_lost,
+        ).start()
+        try:
+            return await brain.run(text)
+        finally:
+            capture.stop()
 
     monitor = None
     if not args.no_tap:
@@ -1114,6 +1170,14 @@ async def _run_async(args, cfg: Config) -> int:
     task_text = args.text
     voice_task = None
     try:
+        if windows_voice:
+            from .audio.windows_voice import listen
+
+            try:
+                return await listen(args, cfg, brain, new_voice_brain, voice_plan, out)
+            except (ValueError, OSError, RuntimeError, ImportError) as exc:
+                out(f"Voice input unavailable: {exc}")
+                return 2
         if args.voice or args.voice_file:
             from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
 
@@ -1160,6 +1224,8 @@ async def _run_async(args, cfg: Config) -> int:
             monitor.stop()
         if voice_task:
             voice_task.cancel()
+        if windows_voice:
+            tasks.close()
         await aclose_all()
 
     if result.status == "unverified":
@@ -1317,6 +1383,10 @@ def cmd_run(args) -> int:
             return 2
         if sys.platform == "win32" and args.no_tap:
             print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
+            return 2
+    if getattr(args, "voice_loop", False) or getattr(args, "voice_model", None):
+        if not (sys.platform == "win32" and args.live and (args.voice or args.voice_file)):
+            print("error: --voice-loop/--voice-model need --live --voice on Windows", file=sys.stderr)
             return 2
     # Before the live confirmation and before capture starts.
     if not (args.voice or args.voice_file or (args.text or "").strip()):
@@ -1542,6 +1612,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
+    r.add_argument("--voice-loop", action="store_true", help="keep listening between Windows voice commands")
+    r.add_argument("--voice-model", type=Path, help="local faster-whisper tiny.en directory for Windows voice")
+    r.add_argument("--voice-review-model", type=Path, help="optional local model for uncertain English speech")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
     r.add_argument(
         "--stt",

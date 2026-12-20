@@ -49,6 +49,10 @@ class TranscriptionFailed(RuntimeError):
     or speech meant for someone else (public issue #166)."""
 
 
+class UnclearSpeech(TranscriptionFailed):
+    """Speech remained uncertain after recognition."""
+
+
 class VoiceDecisionFailed(RuntimeError):
     """The decider could not judge a final transcript and no request was accepted."""
 
@@ -58,6 +62,8 @@ def stt_failure_reason(exc: BaseException) -> str:
     failure, never the provider's response text."""
     import httpx
 
+    if isinstance(exc, UnclearSpeech):
+        return "unclear audio, please repeat the full command"
     if isinstance(exc, httpx.TimeoutException):
         return "timed out"
     if isinstance(exc, httpx.ConnectError):
@@ -76,7 +82,7 @@ def stt_failure_reason(exc: BaseException) -> str:
 class VoicePipeline:
     stt: STT
     decider: Decider | None
-    partial_every_s: float = 1.0
+    partial_every_s: float | None = 1.0  # None transcribes only completed utterances.
     act_threshold: float = 0.7
     min_words_for_intent: int = 4
     # Transcribe the final in the VAD's hangover pause (audio/early.py).
@@ -87,6 +93,15 @@ class VoicePipeline:
     had_final_decision_failure: bool = field(default=False, init=False)
     on_intent: Callable[[str], Awaitable[None] | None] | None = None
     on_final: Callable[[str], Awaitable[None] | None] | None = None
+    # Windows voice: a longer VAD hangover, an error callback for a listener
+    # that keeps running, no event history between commands, a joiner for
+    # unfinished commands, and overlap of local recognition with the end
+    # pause. All defaulted; the push-to-talk pipeline never sets them.
+    hangover_ms: int = 500
+    on_error: Callable[[str], None] | None = None
+    keep_history: bool = True
+    prepare_final: Callable[[str], str] | None = None
+    decode_after_ms: int | None = None
 
     async def _addressed(self, text: str, partial: bool = False) -> tuple[float | None, float]:
         """P(addressed to agent). For partials, batch `intent_complete` in the
@@ -123,6 +138,8 @@ class VoicePipeline:
         pending_fired = False
         accept_partials = False
         early: EarlyTranscriber | None = None
+        decoding: asyncio.Task | None = None
+        obsolete = False
 
         async def partial(pcm: bytes, rate: int) -> None:
             nonlocal pending_fired
@@ -146,7 +163,7 @@ class VoicePipeline:
                 await self._emit(self.on_intent, text)
 
         async def finish_utterance(pcm: bytes, rate: int) -> None:
-            nonlocal pending, accept_partials, early
+            nonlocal pending, accept_partials, early, decoding, obsolete
             # A recognizer or decider may still return a result when cancelled.
             accept_partials = False
             # Stop unpublished partials. An intent callback that already
@@ -159,21 +176,32 @@ class VoicePipeline:
                     await asyncio.gather(pending, return_exceptions=True)
                 pending = None
             current, early = early, None
-            await self._final(pcm, rate, start, current)
+            if decoding is not None and obsolete:
+                await asyncio.gather(decoding, return_exceptions=True)
+                decoding = None
+            await self._final(pcm, rate, start, current, decoding)
+            decoding = None
+            obsolete = False
             self._fired = False
+            if not self.keep_history:
+                self.events.clear()
+                self.stt_failures.clear()
 
         try:
             async for pcm, rate in chunks:
                 if vad is None:
-                    vad = EnergyVAD(rate=rate)
-                # Copy the utterance so far only when we can submit it.
+                    vad = EnergyVAD(rate=rate, hangover_ms=self.hangover_ms)
+                # Copy the utterance so far only when we can submit it. The
+                # Windows loop needs every speech snapshot too: it decides
+                # when to start and when to discard the overlapped decode.
                 partial_due = (
                     accept_partials
+                    and self.partial_every_s is not None
                     and (pending is None or pending.done())
                     and time.monotonic() - last_partial >= self.partial_every_s
                 )
                 fed = False
-                for ev in vad.feed(pcm, emit_speech=partial_due):
+                for ev in vad.feed(pcm, emit_speech=partial_due or self.decode_after_ms is not None):
                     if ev.kind == "start":
                         if self.early:
                             # Starts from the floor the VAD has learned, so a
@@ -187,9 +215,21 @@ class VoicePipeline:
                         if early is not None and not fed:
                             early.feed(pcm, ev.pcm)
                             fed = True
+                        # Overlap local recognition with the end pause. If the
+                        # speaker continues, never dispatch the shorter text.
+                        if self.decode_after_ms is not None:
+                            if decoding is not None and vad.silence_ms == 0:
+                                obsolete = True
+                            if obsolete and decoding is not None and decoding.done():
+                                await asyncio.gather(decoding, return_exceptions=True)
+                                decoding = None
+                                obsolete = False
+                            if decoding is None and vad.silence_ms >= self.decode_after_ms:
+                                decoding = asyncio.create_task(self.stt.transcribe(ev.pcm, rate))
                         last_partial = time.monotonic()
-                        pending_fired = False
-                        pending = asyncio.create_task(partial(ev.pcm, rate))
+                        if self.partial_every_s is not None and (pending is None or pending.done()):
+                            pending_fired = False
+                            pending = asyncio.create_task(partial(ev.pcm, rate))
                     elif ev.kind == "end":
                         if early is not None and not fed:
                             early.feed(pcm, ev.pcm)
@@ -208,16 +248,28 @@ class VoicePipeline:
             return self.events
         finally:
             accept_partials = False
+            if decoding is not None:
+                decoding.cancel()
+                await asyncio.gather(decoding, return_exceptions=True)
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
             if early is not None:
                 early.cancel()
 
-    async def _final(self, pcm: bytes, rate: int, start: float, early: EarlyTranscriber | None = None) -> None:
+    async def _final(
+        self,
+        pcm: bytes,
+        rate: int,
+        start: float,
+        early: EarlyTranscriber | None = None,
+        decoding: asyncio.Task | None = None,
+    ) -> None:
         t0 = time.perf_counter()
         try:
             text = await early.take() if early is not None else None
+            if text is None and decoding is not None:
+                text = await decoding
             if text is None:
                 text = await self.stt.transcribe(pcm, rate)
             text = clean_transcript(text)
@@ -225,8 +277,12 @@ class VoicePipeline:
             reason = stt_failure_reason(exc)
             self.stt_failures.append(reason)
             self.events.append(VoiceEvent("stt_error", reason, time.monotonic() - start))
+            if self.on_error:
+                self.on_error(reason)
             return
         stt_ms = (time.perf_counter() - t0) * 1000
+        if text and self.prepare_final is not None:
+            text = self.prepare_final(text)
         if not text:
             return
         fired = self._fired

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Callable
@@ -56,15 +57,34 @@ class Executor:
         self.pointer: tuple[float, float] | None = None
         self.pressed_at: tuple[float, float] | None = None
 
-    async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
+    async def execute(self, cmd: Command, frame: Frame | None, *, wait_for_app: bool = True) -> ExecResult:
         res = ExecResult(cmd)
         if cmd.verb in ELEMENT_VERBS:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
             return res
-        if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Freefall app client.
-            res.error = "open needs the Freefall app client"
+        if cmd.verb in {"open", "close"} and self.live:
+            if self.killswitch.stopped:
+                res.error = "stopped by kill switch"
+                return res
+            if sys.platform == "win32":
+                from .windows import close_windows_app, open_windows_app
+
+                try:
+                    if cmd.verb == "open":
+                        await asyncio.to_thread(open_windows_app, cmd.args["text"])
+                        if wait_for_app:
+                            await asyncio.sleep(0.8)
+                    else:
+                        await asyncio.to_thread(close_windows_app, cmd.args["text"])
+                except Exception as exc:
+                    res.error = str(exc)
+                else:
+                    res.injected = True
+                res.posted_t = self.clock.now()
+                return res
+            # On macOS and Linux, app management is done by the Freefall app client.
+            res.error = f"{cmd.verb} needs the Freefall app client"
             return res
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Freefall app client"
