@@ -1159,3 +1159,18 @@ import Testing
         #expect(out?.ok == true && out?.via == "ax-value")
     }
 }
+
+/// Stop's own surface: the pill and the label say Stopped at once, before
+/// (or without) any answer from the brain.
+@Suite struct UserStopTests {
+    @Test func userStopShowsStoppedAndSendsTheNack() throws {
+        let s = ClientSession(config: SessionConfig(), overlay: OverlayController())
+        var sent: [Envelope] = []
+        s.connection.sentTap = { sent.append($0) }
+        s.userStop()
+        #expect(s.overlay?.model.state == .paused)
+        #expect(s.overlay?.model.labelText == "Stopped")
+        let nack = try #require(sent.last { $0.type == EventType.inputNack })
+        #expect(nack.data["scope"]?.string == "escape")
+    }
+}

@@ -1358,6 +1358,9 @@ public final class ClientSession {
 
     public func userStop() {
         stopped = true
+        // The same surface as Esc twice: the pill says Stopped right away, so
+        // a brain that cannot answer the nack still shows the stop.
+        overlay?.model.set(state: .paused, text: "Stopped")
         halt(nack: .escape)
     }
 
