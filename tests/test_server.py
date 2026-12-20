@@ -644,3 +644,20 @@ def test_session_create_rejects_malformed_displays(display):
             await session.close()
 
     asyncio.run(run())
+
+
+def test_escape_nack_stops_even_without_pending_commands():
+    """A user Stop with no command in flight still ends the task: the brain
+    cannot wait for a queued line that never comes."""
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "input.text.append", text="test")
+            await until(ws, "computer.commands")
+            # The user's Stop (Esc twice, scope "escape") with no commands
+            # listed: the nack's scope alone must stop the task.
+            await send(ws, "computer.input.nack", scope="escape", cmd_ids=[])
+            await until(ws, "computer.label.updated", label="Paused")
+            await until(ws, "task.updated", state="stopped")
+            assert not s.pending and s.job.done()
+
+    asyncio.run(run())
