@@ -263,6 +263,14 @@ final class FakeSink: PCMSink {
         return true
     }
 
+    /// Runs the stop side of a stop test on a thread of its own. The held
+    /// sink blocks the worker's thread until `stop` has run; queued on a GCD
+    /// global queue instead, `stop` can wait for a pool thread that a busy
+    /// runner only frees once the hold gives up.
+    static func onOwnThread(_ body: @escaping @Sendable () -> Void) {
+        Thread(block: body).start()
+    }
+
     @Test func cloudVoiceStreamsAndStartsOnTheFirstChunk() async throws {
         let sink = FakeSink()
         let reqs = Box<[URLRequest]>([])
@@ -318,7 +326,7 @@ final class FakeSink: PCMSink {
         sink.tts = tts
         tts.speak("old")
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
+            GuideTests.onOwnThread {
                 sink.entered.wait()
                 tts.stop()
                 tts.speak("new")
@@ -362,7 +370,7 @@ final class FakeSink: PCMSink {
         sink.tts = tts
         tts.speak("old")
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
+            GuideTests.onOwnThread {
                 sink.entered.wait()
                 tts.stop()
                 done.resume()
