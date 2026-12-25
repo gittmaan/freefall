@@ -499,6 +499,33 @@ def test_space_in_a_field_named_for_sending_is_not_a_send():
     assert asked == []
 
 
+def test_an_unacknowledged_send_counts_as_sent():
+    """A send the app never acknowledged may have gone out: the next send
+    in a later turn asks as a second send."""
+    from freefall.act.executor import ExecResult
+    from freefall.brain.loop import NO_ACKNOWLEDGEMENT
+
+    brain, backend, asked, _ = _brain([_whatsapp_turn(0), _whatsapp_turn(1)], max_turns=2)
+    brain.stops_on_refused_line = False  # go on to the next turn after the unknown line
+    execute = brain.executor.execute
+    unacknowledged = []
+
+    async def run(cmd, frame):
+        if cmd.verb == "press" and not unacknowledged:
+            unacknowledged.append(cmd.as_written)
+            return ExecResult(cmd, error=NO_ACKNOWLEDGEMENT)
+        return await execute(cmd, frame)
+
+    brain.executor.execute = run
+    asyncio.run(brain.run(WHATSAPP))
+    assert unacknowledged == ["press return"]
+    # The text typed before it is still pending, so the next turn's click on
+    # a chat row is a send too: each asks as a second send after turn 1.
+    assert [line for line, _ in asked][-1] == "press return", asked
+    assert asked and all("sends again" in why and "turn 1" in why for _, why in asked), asked
+    assert _returns(backend) == 0  # the unacknowledged one was not posted here; the next was refused
+
+
 # Verdict.force also marks credentials, signatures and payments,
 # which ask with confirmations off. Only a resend says "not sent again".
 def test_a_refused_payment_is_not_called_a_second_send():
