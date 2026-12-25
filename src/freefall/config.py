@@ -6,7 +6,7 @@ working-directory file may not set keys, endpoints or safety settings
 (CWD_CONFIG_UNTRUSTED).
 
 API keys are never stored in config. Config only names the environment
-variable that holds each key, so `secret-run exec --use NAME` style injection
+variable that holds each key, so a tool that injects keys into the environment
 works without the key touching disk.
 """
 

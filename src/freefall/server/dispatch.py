@@ -816,6 +816,7 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"
+        self._step_start_t = self.clock.now()  # a `wait` in this batch counts from its own lines
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.
         self.table, self._table_for = table, frame.seq
@@ -839,11 +840,15 @@ class SessionBrain(Brain):
                         self.table = await self.elements.wait_for(newest.seq, frame.width, frame.height)
                         self._table_for = newest.seq
                     t = self.clock.now()
+                    # The whole batch is known. `i` counts from 1, so
+                    # commands[i:] is every line after this one.
+                    self._lines_after = lambda i=i: list(commands[i:])
                     await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
                     last = self.timings[-1].extra
                     if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
                         break
             finally:
+                self._lines_after = lambda: None
                 # MCP act, Live act and Insert end here, and the caller then goes
                 # back to Listening: never leave the mouse button down.
                 await self._let_go_bounded("direct commands ended")
