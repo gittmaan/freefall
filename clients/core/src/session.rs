@@ -205,7 +205,14 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    /// What [`Client::keep_alive`] read and did not act on, oldest first;
+    /// `pump` hands it over before reading the socket again.
+    unread: VecDeque<Result<Incoming, String>>,
 }
+
+/// Messages `keep_alive` holds at most; past that it stops reading (TCP holds
+/// the brain back) until `pump` catches up.
+const KEEP_UNREAD: usize = 256;
 
 impl<T: Transport> Client<T> {
     pub fn new(cfg: ClientConfig, t: T, b: Backends) -> Self {
@@ -236,6 +243,24 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
+            unread: VecDeque::new(),
+        }
+    }
+
+    /// Read the brain socket for up to `timeout` without acting on anything:
+    /// reading is what answers the brain's keepalive pings (the WebSocket
+    /// library sends the pong on its next read). What arrives is held for
+    /// `pump`, so a wait outside the session loop (the consent question) keeps
+    /// the session open and acts on nothing before the user said yes. Stops
+    /// reading once the brain closed or the socket failed.
+    pub fn keep_alive(&mut self, timeout: Duration) {
+        if self.unread.len() >= KEEP_UNREAD || matches!(self.unread.back(), Some(Ok(Incoming::Closed)) | Some(Err(_))) {
+            return;
+        }
+        match self.t.recv(timeout) {
+            Ok(None) => {}
+            Ok(Some(m)) => self.unread.push_back(Ok(m)),
+            Err(e) => self.unread.push_back(Err(e)),
         }
     }
 
@@ -459,7 +484,11 @@ impl<T: Transport> Client<T> {
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
         let left = |t: Instant| t.saturating_duration_since(Instant::now());
         let timeout = self.wake.map_or(timeout, |t| timeout.min(left(t)));
-        let text = match self.t.recv(timeout)? {
+        let incoming = match self.unread.pop_front() {
+            Some(unread) => Some(unread?),
+            None => self.t.recv(timeout)?,
+        };
+        let text = match incoming {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
             Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton

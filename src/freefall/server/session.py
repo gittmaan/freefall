@@ -616,10 +616,12 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
-        # The Windows Start menu checks this connection before prompting.
-        # Report the variable name from the running brain, never its value.
+        # The Windows Start menu checks this connection before prompting, and
+        # the Windows and Linux clients name the missing key before their
+        # consent question and first frame (public #2555). The Mac app has its
+        # own key screen. Report the variable name, never its value.
         startup = {}
-        if platform == "windows":
+        if platform in ("windows", "linux"):
             load_task_modules()  # MissingKey
             try:
                 self.require_key(self.cfg.provider)

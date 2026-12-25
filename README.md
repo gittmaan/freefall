@@ -598,7 +598,12 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 ## Sponsors
 
-Freefall is free and MIT licensed. [looot](https://looot.ai/?utm_source=freefall&utm_medium=readme&utm_campaign=sponsor&utm_content=readme-sponsors) sponsors it today. [SPONSORS.md](SPONSORS.md) lists every sponsor and how to become one.
+Freefall is free and MIT licensed. Its sponsors today:
+
+- [looot](https://looot.ai/?utm_source=freefall&utm_medium=readme&utm_campaign=sponsor&utm_content=readme-sponsors)
+- [instabox](https://instabox.sh) by InsForge: cloud macOS, Windows, Linux and GPU sandboxes for testing
+
+[SPONSORS.md](SPONSORS.md) lists every sponsor and how to become one.
 
 We welcome support with model credits, compute and test machines, CI/CD, security and code review. To offer something, open a [Sponsor Freefall](https://github.com/walidboulanouar/freefall/issues/new?template=sponsor.yml) issue. It is public, so leave out anything private and tell us how to reach you.
 
