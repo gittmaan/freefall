@@ -880,6 +880,7 @@ class Brain:
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
+        self._plan_app_lost = False  # a line planned this turn may send keys elsewhere (_plan)
         # The frame this turn's element table should be for (_table_blind).
         self._table_for: int | None = None
         # A client refused typing into a password field the brain could not
@@ -1565,6 +1566,26 @@ class Brain:
         reports from the client no longer count."""
         self._focus_moved_t = time.monotonic()
 
+    def focus_due(self) -> bool:
+        """A focus report for the last line that ran is on its way and none
+        counts yet (SessionBrain); here there are no client reports."""
+        return False
+
+    async def await_focus(self) -> None:
+        """Wait briefly for a focus report that is due (SessionBrain)."""
+        return None
+
+    def needs_focus(self, cmd: Command) -> bool:
+        """The gate reads keyboard focus for this line (_plan's focus
+        targets): Space or Return, a typed space or line break, a paste."""
+        v, a = cmd.verb, cmd.args
+        if v == "press":
+            keys = set(a["keys"])
+            return bool(keys & FOCUS_KEYS) or pastes(keys)
+        if v == "hold":
+            return a.get("key") in FOCUS_KEYS
+        return v in ("type", "el_type") and any(c in a["text"] for c in " \n\r")
+
     def _focused(self) -> list[dict]:
         """What Space or Return would press: the brain's planned focus and,
         unless a line planned since may have moved focus, the client's report
@@ -1601,6 +1622,10 @@ class Brain:
         rest of the turn."""
         v, a = cmd.verb, cmd.args
         held = frozenset(self._planned_held)
+        if self._plan_app is None and not self._plan_app_lost:
+            # No report named the app keys go to when the turn began (it came
+            # just after): one read since names it under the same rule.
+            self._plan_app = self.plan_app_now()
         app, focus_before = self._plan_app, self._focus
         # The gate also reads the names of what is scrolled out of view
         # (`offscreen`): "Card number" up the page makes "Expiry date" ask.
@@ -1638,6 +1663,10 @@ class Brain:
             # a field (an older client types through keys into whatever has focus).
             if (f := self.client_focus()) and focused_button([f]):
                 out.append({**f, REPORTED_FOCUS: True})
+            elif f and has_line_break(a["text"]):
+                # Marked as the fresh report: the gate lets typed line breaks
+                # into a document's text area only on that (_inserts_lines).
+                out = [t for t in out if t != f] + [{**f, REPORTED_FOCUS: True}]
         targets = [e for e in out if e]
         blind = ""
         if self.reads_tables():
@@ -1692,6 +1721,7 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
+            self._plan_app_lost = True  # keys may go elsewhere: no later report names it this turn
         # A key line's focus as planned before it (a Delete outside a text
         # input asks: gate.deletes_selection). Not a target: the risk
         # question and the name floor stay as they were. When neither the
@@ -2367,6 +2397,8 @@ class Brain:
 
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            if not self._client_stale and self.needs_focus(cmd) and self.focus_due():
+                await self.await_focus()  # a focus report for the last line that ran is on its way
             plan = self._plan(cmd)
             self._focus_at.pop(id(cmd), None)  # read above, before this line was planned
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
@@ -2869,6 +2901,7 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        self._plan_app_lost = False
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -3005,6 +3038,7 @@ class Brain:
         text_parts: list[str] = []
 
         done_queued = False
+        deferred = False  # a line waits for a due focus report: it and the rest plan in the dispatcher
         cut = ""
         # A rejected line stops the rest of its reply: the lines after it were
         # written on the assumption that it ran (`type #7 "..."` refused, then
@@ -3014,7 +3048,7 @@ class Brain:
         skipped: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected, unfinished
+            nonlocal n_cmds, done_queued, rejected, unfinished, deferred
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -3048,6 +3082,17 @@ class Brain:
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                if deferred or (not self._client_stale and self.needs_focus(p) and self.focus_due()):
+                    # A focus report for the last line that ran is on its way:
+                    # the dispatcher waits for it briefly (await_focus), then
+                    # plans and assesses this line, and every line after it in
+                    # order. Only when assess runs changes, never what it decides.
+                    deferred = True
+                    unfinished += 1
+                    queue.put_nowait((p, t, None, None))
+                    if p.verb == "done":
+                        done_queued = True  # lines after done are ignored, as when nothing waits
+                    continue
                 plan = self._plan(p)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
@@ -4164,6 +4209,12 @@ class Brain:
         CLI's clicks are system-wide and its keys go to the app in front, so a
         click on a covered part of a window brings the other app forward."""
         return False
+
+    def plan_app_now(self) -> str | None:
+        """front_bundle read now, for a line planned after the turn began
+        with the app still unknown (SessionBrain: from the client's report).
+        The macOS CLI's reading needs a call out: None here."""
+        return None
 
     async def front_bundle(self) -> str | None:
         """Bundle id of the app keyboard lines go to now, for the gate's

@@ -268,6 +268,7 @@ async def run_item(item: dict, decider, platform: str, ax_focus: str, cfg) -> Ou
         if not last:
             # The line ran, and the client reports focus again after it, as
             # it does after every command.
+            s.sent_cmd_id = s.cmd_id
             if moves_focus(cmd):
                 brain._note_focus_moved()
             report()

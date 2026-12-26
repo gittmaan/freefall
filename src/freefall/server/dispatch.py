@@ -488,6 +488,12 @@ WINDOWS_REFUSALS = {
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
+# The Mac client's settled focus report comes FOCUS_REPORT_LAG_S + 0.3 s after
+# a command ends (ClientSession's settled report delay); with time to read
+# focus and reach the brain, a line that needs focus waits until this long
+# after the line that moved it, and at most FOCUS_WAIT_S (SessionBrain.await_focus).
+FOCUS_SETTLED_S = FOCUS_REPORT_LAG_S + 0.6
+FOCUS_WAIT_S = 0.6
 
 
 def _cmd_serial(cmd_id) -> int:
@@ -755,6 +761,15 @@ class SessionBrain(Brain):
         return bool(s.target_app) and (s.mode == "background" or bool(s.private_capture))
 
     async def front_bundle(self):
+        return self._reported_app(self.executor.s.serial)
+
+    def plan_app_now(self):
+        """front_bundle for a line planned after the turn began: fresh after
+        the last line sent (the dispatcher has already numbered the line it
+        plans, _start_cmd, so s.serial is that line's and no report names it)."""
+        return self._reported_app(_cmd_serial(getattr(self.executor.s, "sent_cmd_id", None)))
+
+    def _reported_app(self, serial):
         """The bundle id the client reports for the app input goes to
         (client.state `frontmost_bundle`: in Private mode the target's, only
         while it is in front). Trusted only from a report whose focus was read
@@ -767,7 +782,7 @@ class SessionBrain(Brain):
         if not isinstance(bundle, str) or len(bundle) > 255 or self.client_focus() is None:
             return None
         focus = s.state.get("ax_focus")
-        if not isinstance(focus, dict) or _cmd_serial(focus.get("after_cmd")) != s.serial:
+        if not isinstance(focus, dict) or _cmd_serial(focus.get("after_cmd")) != serial:
             return None
         return bundle
 
@@ -817,6 +832,42 @@ class SessionBrain(Brain):
         if context:
             el["dialog"] = context
         return el
+
+    def focus_due(self) -> bool:
+        """A focus report is on its way and none counts yet: the client
+        reports focus (an `ax_focus` came before), the last line sent moved
+        focus, and client_focus is None, until FOCUS_SETTLED_S after it ran.
+        The last line sent, not s.serial: the dispatcher numbers a line
+        (_start_cmd) before it plans it, so s.serial is already that line's."""
+        s = self.executor.s
+        moved = getattr(s, "focus_moved_serial", 0)
+        if not moved or moved != _cmd_serial(getattr(s, "sent_cmd_id", None)) or "ax_focus" not in s.state:
+            return False
+        if time.monotonic() >= getattr(s, "focus_moved_t", 0.0) + FOCUS_SETTLED_S:
+            return False
+        return self.client_focus() is None
+
+    async def await_focus(self, limit_s: float = FOCUS_WAIT_S) -> None:
+        """Wait, briefly, for the focus report a line needs when one is due.
+
+        Due: the client reports focus (an `ax_focus` came before), the last
+        line sent moved focus, and no report counts for it yet (client_focus
+        is None). The wait ends when one counts, at the latest when the
+        client's settled report should have come (FOCUS_SETTLED_S after that
+        line ran, Mac client), and never later than `limit_s` from now (Windows
+        and Linux send no settled report). It only delays planning the line:
+        the gate then decides on whatever focus is known, as without a wait."""
+        if not self.focus_due():
+            return
+        s = self.executor.s
+        sent = getattr(s, "sent_cmd_id", None)
+        t0 = time.monotonic()
+        deadline = min(getattr(s, "focus_moved_t", 0.0) + FOCUS_SETTLED_S, t0 + limit_s)
+        while time.monotonic() < deadline and not self._stopping():
+            await asyncio.sleep(0.05)
+            if self.client_focus() is not None or getattr(s, "sent_cmd_id", None) != sent:
+                break
+        self._log("focus_wait", waited_s=round(time.monotonic() - t0, 3), fresh=self.client_focus() is not None)
 
     async def _start_cmd(self, cmd, frame):
         s = self.executor.s
@@ -1228,6 +1279,9 @@ class SessionBrain(Brain):
         self.table, self._table_for = table, frame.seq
         # Keys an earlier act holds down turn these lines into chords, as in a turn.
         self._planned_held = set(self.gate.held)
+        # A direct batch never read the app at a turn start: its lines keep it
+        # unknown, as on main (no later reading in _plan).
+        self._plan_app_lost = True
         # No task text stands behind these lines (gate.assess, `untasked`);
         # cleared when the batch ends.
         self.gate.untasked = untasked
@@ -1273,3 +1327,4 @@ class SessionBrain(Brain):
         s.cmd_id = f"c_{s.serial:012d}"
         item = dict(cmd_id=s.cmd_id, line="release mouse", seq=frame.seq, frame_seq=frame.seq, mode=s.mode)
         await s.emit("computer.commands", cmds=[item])
+        s.sent_cmd_id = s.cmd_id  # sent: a report from before it is not fresh (plan_app_now)
