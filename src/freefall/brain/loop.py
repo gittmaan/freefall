@@ -45,6 +45,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..instant import is_browser
 from ..open_links import SCHEME
 from ..providers.base import (
     BLIP_WAIT_S,
@@ -543,6 +544,23 @@ SEND_TASK = re.compile(
     re.IGNORECASE,
 )
 SEND_TARGET = re.compile(r"\b(send|submit|post|reply|envoyer|enviar|senden|invia)\b", re.IGNORECASE)
+# A task that asks to commit something a click on an unnamed control may do:
+# send, submit, reply, forward, post, pay, buy, order, sign up (`Brain._blind_commit_verdict`).
+COMMIT_TASK = re.compile(
+    r"\b(send|sends|submit|submits|reply|replies|respond|forward|post|publish|tweet|pay|pays|buy|purchase|"
+    r"order|checkout|check out|book|reserve|donate|subscribe|sign up|register|apply|"
+    r"envoyer|envoie|envoyez|répondre|réponds|transférer|payer|acheter|commander|"
+    r"enviar|envía|envia|responder|reenviar|pagar|comprar|pedir|"
+    r"senden|schick|schicke|absenden|antworte|weiterleiten|bezahlen|kaufen|bestellen)\b",
+    re.IGNORECASE,
+)
+# The money part of it: a click there may be a Pay or Buy button, which asks
+# even with confirmations off (as a named one does, `always_ask`).
+PAY_TASK = re.compile(
+    r"\b(pay|pays|buy|purchase|order|checkout|check out|donate|subscribe|payer|acheter|commander|"
+    r"pagar|comprar|pedir|bezahlen|kaufen|bestellen)\b",
+    re.IGNORECASE,
+)
 # An email's fields (public #2989): a plain Return there accepts a recipient,
 # moves on from the subject or starts a new line, and sends nothing; the mail
 # goes with Send or a chord (Cmd+Return, Ctrl+Return, Mail's Cmd+Shift+D,
@@ -2416,7 +2434,10 @@ class Brain:
             )
         else:
             verdict = await self._finalize(
-                cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
+                cmd,
+                self._blind_commit_verdict(
+                    cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, await assessment), sends)
+                ),
             )
         timing.extra["verdict"] = verdict.action
         if cmd.verb in ("type", "el_type"):
@@ -2494,7 +2515,10 @@ class Brain:
             await self._start_retry(cmd, frame)
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
-            verdict = await self._finalize(cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends))
+            verdict = await self._finalize(
+                cmd,
+                self._blind_commit_verdict(cmd, self._resend_verdict(cmd, self._secure_focus_asks(cmd, again), sends)),
+            )
             if cmd.verb in ("type", "el_type"):
                 remember_typed(cmd.args.get("text"), typed_kind(verdict.reason))
             timing.extra["verdict"] = verdict.action
@@ -3704,6 +3728,39 @@ class Brain:
             # keep that reason first, it is the stronger one.
             return replace(v, action="confirm", reason=f"{v.reason}; {reason}")
         return Verdict("confirm", reason, v.risk, v.decision_ms, v.backend, force=True)
+
+    def _blind_commit_verdict(self, cmd: Command, v: Verdict) -> Verdict:
+        """A pixel click the gate cannot name asks when it may send, submit
+        or pay. With no element table (Drive, Background with an empty one)
+        nothing names what lands under the click, so a decider that scores
+        it 0 let a click on Mail's Send arrow or a form's Submit button
+        through unasked (prd4; the same on v0.3.1). In a task about paying
+        it asks at every such click, as a named Pay button does, even with
+        confirmations off. Otherwise it asks once something was typed in this
+        task (a message composed, a form filled) and the task commits
+        something (COMMIT_TASK) or the app is a chat or mail app or a
+        browser; the clicks that open a compose window or a field before
+        that run as before. Stricter only: it never lowers a verdict, and it
+        stays as a floor once these modes have a table. Apart from paying it
+        follows the confirmations switch like a named Send."""
+        if v.action != "allow" or cmd.verb not in ("click", "double") or "x" not in cmd.args:
+            return v
+        table = self.table
+        if table is not None and table.elements:
+            return v  # a table names the targets; the gate judged the click by them
+        task = getattr(self, "task", "") or ""
+        pays = bool(PAY_TASK.search(task))
+        if not pays:
+            typed_here = getattr(self.gate, "typed_in_task", False) or bool(self._typed_since_click.strip())
+            apps = (self.notes_app(), self.frontmost_app(), self._opened)
+            in_app = any(isinstance(a, str) and (CHAT_APPS.search(a) or is_browser(a)) for a in apps)
+            if not (typed_here and (COMMIT_TASK.search(task) or in_app)):
+                return v
+        if not pays and getattr(self.gate, "confirmations", True) is False:
+            return v
+        reason = "no element table: this click may press Send, Submit or Pay"
+        self.print(f"  {cmd.raw}: {reason}, asking")
+        return Verdict("confirm", reason, v.risk, v.decision_ms, v.backend, force=pays)
 
     @staticmethod
     def _resends(verdict: Verdict) -> bool:
