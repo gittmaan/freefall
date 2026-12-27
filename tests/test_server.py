@@ -1027,7 +1027,7 @@ def test_serve_keeps_keepalive_pings_off_loopback(monkeypatch, host, loopback):
     async def run(directory):
         monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "t.sock")
         monkeypatch.setattr(server, "listen", stub_listen)
-        monkeypatch.setattr(server.asyncio, "start_unix_server", noop_start, raising=False)
+        monkeypatch.setattr(server, "_start_unix_control", noop_start)
         monkeypatch.setattr(server, "_start_windows_control", noop_start)
         ready = asyncio.Event()
         task = asyncio.create_task(server.serve(host, 0, Config(), on_listening=ready.set, allow_remote=True))

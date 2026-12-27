@@ -15,6 +15,7 @@ the model files are downloaded, each checked against its SHA-256.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import hashlib
 import importlib.metadata
 import json
@@ -29,6 +30,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable
+
+from .speech_worker import SpeechWorker
 
 if TYPE_CHECKING:
     import httpx
@@ -462,8 +465,33 @@ class Model:
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 
-_model: Model | None = None
+_model: Model | SpeechWorker | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
+_isolate = False  # set by preload: only the long-lived server needs the helper
+WORKER_FAILED = "On-device speech stopped. Please repeat."
+
+
+def wants_worker() -> bool:
+    """The Mac server loads its model in a helper process (speech_worker).
+    Windows cannot pass the helper its socket; a frozen build has no -m."""
+    return sys.platform == "darwin" and not getattr(sys, "frozen", False)
+
+
+def _unload() -> None:
+    global _model
+    old, _model = _model, None
+    if isinstance(old, SpeechWorker):
+        old.close()
+
+
+def _load(spec: str):
+    if _isolate:
+        try:
+            return SpeechWorker(spec, models_root())
+        except (OSError, EOFError, ValueError) as exc:
+            # The in-process model then works, or raises the reason it cannot.
+            print(f"note: speech helper did not start ({type(exc).__name__}), loading {spec} here", file=sys.stderr)
+    return Model(spec)
 
 
 def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = "") -> str:
@@ -472,14 +500,26 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
         if _model is None or _model.spec != spec:
             if why := problem(spec):
                 raise LocalSpeechError(why)
-            _model = None  # free the other one first
-            _model = Model(spec)
-        return _model.transcribe(pcm, rate, language_hint) if pcm is not None else ""
+            _unload()  # free the other one first
+            _model = _load(spec)
+        if pcm is None:
+            return ""
+        if isinstance(_model, SpeechWorker):
+            try:
+                return _model.transcribe(pcm, rate, language_hint)
+            except (OSError, EOFError, ValueError):
+                _unload()  # never read this request's late reply as the next one's
+                raise LocalSpeechError(WORKER_FAILED) from None
+        return _model.transcribe(pcm, rate, language_hint)
 
 
 def preload(spec: str) -> None:
     """Load the model in the background, so the first request does not wait."""
+    global _isolate
     if problem(spec) is None:
+        if not _isolate and wants_worker():
+            _isolate = True
+            atexit.register(_unload)
         threading.Thread(target=_run, args=(spec, None), name="speech-model", daemon=True).start()
 
 

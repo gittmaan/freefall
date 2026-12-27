@@ -2,7 +2,7 @@
 # Exit 0 when the check passes, 1 when it does not.
 #
 #   win_uia.ps1 -Mode window -Title Notepad -Proc notepad [-NeedTitle]
-#       a top-level window whose name contains Title, or that belongs to Proc;
+#       a top-level window that belongs to Proc (Title alone when no Proc);
 #       with -NeedTitle, a window of Proc whose name contains Title (a title the
 #       case asks for, or an app whose process also runs other windows)
 #   win_uia.ps1 -Mode front -Title Calculator -Proc CalculatorApp
@@ -30,14 +30,17 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-# A top-level window counts when its name contains Title or it belongs to one of
-# the process ids; with -NeedTitle, only a window of those processes (any, when
-# no process was asked for) whose name contains Title.
+# A top-level window counts when it belongs to one of the process ids, or, when
+# no process was asked for, when its name contains Title; with -NeedTitle, only
+# a window of those processes (any, when no process was asked for) whose name
+# contains Title. A title alone never stands for a process: another app's
+# window can carry it (Notepad's "Calculator.txt" is not Calculator).
 function Test-WindowMatch([string]$name, [int]$procId, [string]$title, [int[]]$procIds, [bool]$needTitle) {
     $titled = [bool]$title -and $name -like "*$title*"
     $owned = $procIds -contains $procId
     if ($needTitle) { return $titled -and ($procIds.Count -eq 0 -or $owned) }
-    return $titled -or $owned
+    if ($procIds.Count -gt 0) { return $owned }
+    return $titled
 }
 
 if ($Mode -eq "selftest") {
@@ -47,7 +50,10 @@ if ($Mode -eq "selftest") {
         @("Public - File Explorer", 10, "Public", @(10), $true, $true),
         @("Public - File Explorer", 11, "Public", @(10), $true, $false),  # right title, another process
         @("Home - File Explorer", 10, "Public", @(10), $false, $true),  # without -NeedTitle the process is enough
-        @("Untitled - Notepad", 20, "Notepad", @(), $true, $true)
+        @("Calculator.txt - Notepad", 30, "Calculator", @(10), $false, $false),  # the title, another app's window
+        @("Calculator", 10, "Calculator", @(10), $false, $true),
+        @("Untitled - Notepad", 20, "Notepad", @(), $true, $true),
+        @("Untitled - Notepad", 20, "Notepad", @(), $false, $true)  # no process asked for: the title
     )
     foreach ($c in $cases) {
         $got = Test-WindowMatch $c[0] $c[1] $c[2] $c[3] $c[4]
