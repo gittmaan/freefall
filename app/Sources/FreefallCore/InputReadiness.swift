@@ -97,13 +97,20 @@ public enum InputReadiness {
     public static func accessibility(controlName: String = ControlPermission.name(),
                                      page: String = ControlPermission.page(),
                                      version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Problem {
-        let addNote = ControlPermission.movesToOverride(version) ? (ControlPermission.missingNote(version) ?? "") : ""
+        let override = ControlPermission.movesToOverride(version)
+        let addNote = override ? (ControlPermission.missingNote(version) ?? "") : ""
+        let body = override
+            ? "Freefall cannot read or use other apps: \(controlName) is off for Freefall, so no screen is sent "
+                + "and nothing is clicked or typed. Open \(settings) > \(controlName) and choose Ask First or "
+                + "At Any Time for Freefall. If Freefall is not listed there, Apple has not designated it for "
+                + "this page yet; Freefall cannot add itself."
+            : "Freefall cannot read or use other apps: \(controlName) is off for Freefall, so no screen is sent "
+                + "and nothing is clicked or typed. Open \(settings) > \(page), turn on Freefall "
+                + "(not your terminal). If it is already on, turn it off and on again, or remove Freefall with - "
+                + "and add this copy with +."
         return Problem(id: "accessibility",
                 short: controlName == "Accessibility" ? "Allow Accessibility for Freefall" : "Allow Freefall in Protection Override",
-                full: "Freefall cannot read or use other apps: \(controlName) is off for Freefall, so no screen is sent "
-                    + "and nothing is clicked or typed. Open \(settings) > \(page), turn on Freefall "
-                    + "(not your terminal). If it is already on, turn it off and on again, or remove Freefall with - "
-                    + "and add this copy with +." + addNote)
+                full: body + addNote)
     }
 
     public static func microphone(_ state: Microphone) -> Problem? {
@@ -140,11 +147,12 @@ public enum InputReadiness {
     /// Input Monitoring only for Drive and Live (`driveOrLive`).
     public static func problems(_ p: Permissions, for input: Input, driveOrLive: Bool = false,
                                 controlName: String = ControlPermission.name(),
-                                page: String = ControlPermission.page()) -> [Problem] {
+                                page: String = ControlPermission.page(),
+                                version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> [Problem] {
         var out: [Problem] = []
         if input == .spoken, let mic = microphone(p.microphone) { out.append(mic) }
         if !p.screenRecordingWorks { out.append(screenRecording()) }
-        if !p.accessibility { out.append(accessibility(controlName: controlName, page: page)) }
+        if !p.accessibility { out.append(accessibility(controlName: controlName, page: page, version: version)) }
         if driveOrLive && !p.inputMonitoring { out.append(inputMonitoring()) }
         return out
     }
@@ -152,8 +160,9 @@ public enum InputReadiness {
     /// The problem that stops this request, nil when it can go.
     public static func blocking(_ p: Permissions, for input: Input, driveOrLive: Bool = false,
                                 controlName: String = ControlPermission.name(),
-                                page: String = ControlPermission.page()) -> Problem? {
-        problems(p, for: input, driveOrLive: driveOrLive, controlName: controlName, page: page).first
+                                page: String = ControlPermission.page(),
+                                version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Problem? {
+        problems(p, for: input, driveOrLive: driveOrLive, controlName: controlName, page: page, version: version).first
     }
 
     // MARK: - Status file for `freefall-client doctor`

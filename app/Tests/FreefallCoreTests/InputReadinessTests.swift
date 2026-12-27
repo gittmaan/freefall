@@ -30,13 +30,14 @@ import Testing
     @Test func accessibilityOffStopsBothInputsWithThePageNameOfThisMacOS() {
         var p = all
         p.accessibility = false
-        let old = InputReadiness.blocking(p, for: .typed, controlName: "Accessibility", page: "Accessibility")
+        let old = InputReadiness.blocking(p, for: .typed, controlName: "Accessibility", page: "Accessibility",
+                                          version: v(26, 6))
         #expect(old?.id == "accessibility")
         #expect(old?.short == "Allow Accessibility for Freefall")
         #expect(old?.full.contains("Privacy & Security > Accessibility") == true)
         #expect(old?.full.contains("add this copy with +") == true)
         let new = InputReadiness.blocking(p, for: .spoken, controlName: ControlPermission.overrideName,
-                                          page: ControlPermission.overrideName)
+                                          page: ControlPermission.overrideName, version: v(27, 3))
         #expect(new?.full.contains("Privacy & Security > System & App Protection Override") == true)
     }
 
@@ -52,7 +53,7 @@ import Testing
         p.accessibility = false
         for version in [v(27, 0), v(27, 2)] {
             let problem = InputReadiness.blocking(p, for: .typed, controlName: ControlPermission.name(version),
-                                                  page: ControlPermission.page(version))
+                                                  page: ControlPermission.page(version), version: version)
             #expect(problem?.short == "Allow Accessibility for Freefall")
             #expect(problem?.full == "Freefall cannot read or use other apps: Accessibility is off for Freefall, "
                 + "so no screen is sent and nothing is clicked or typed. Open System Settings > Privacy & Security > "
@@ -66,16 +67,19 @@ import Testing
         p.accessibility = false
         for version in [v(14, 0), v(26, 6)] {
             let problem = InputReadiness.blocking(p, for: .spoken, controlName: ControlPermission.name(version),
-                                                  page: ControlPermission.page(version))
+                                                  page: ControlPermission.page(version), version: version)
             #expect(problem?.full.contains("Open System Settings > Privacy & Security > Accessibility, turn on") == true)
             #expect(problem?.full.contains("Device Control") == false)
         }
         for version in [v(27, 3), v(28, 0)] {
             let problem = InputReadiness.blocking(p, for: .typed, controlName: ControlPermission.name(version),
-                                                  page: ControlPermission.page(version))
+                                                  page: ControlPermission.page(version), version: version)
             #expect(problem?.short == "Allow Freefall in Protection Override")
             #expect(problem?.full.contains("System & App Protection Override is off for Freefall") == true)
-            #expect(problem?.full.contains("Privacy & Security > System & App Protection Override, turn on") == true)
+            #expect(problem?.full.contains("Open System Settings > Privacy & Security > System & App Protection Override") == true)
+            #expect(problem?.full.contains("Ask First or At Any Time") == true)
+            #expect(problem?.full.contains("If Freefall is not listed there") == true)
+            #expect(problem?.full.contains("accessibility designation") == true)
         }
     }
 

@@ -643,6 +643,8 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
                 else:
                     cfg.key_envs[name] = []
         elif key == "key_envs":
+            from .redact import remember_env
+
             cfg.key_envs = _checked_key_envs(value)
             # Their values are scrubbed from provider errors, as for [keys].
             for envs in cfg.key_envs.values():
