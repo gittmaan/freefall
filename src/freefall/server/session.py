@@ -1216,10 +1216,11 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
-                    raise ValueError("element tables need a client with a target app")
+                # From a client bound to one target app (its tables hold that
+                # app's elements and nothing else), or one on screen capture
+                # that reads the app it works in (PROTOCOL.md, takes_tables).
+                if not self.takes_tables:
+                    raise ValueError("element tables need a client with a target app or screen capture")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
                 key = int(d["task_id"])
@@ -1319,6 +1320,18 @@ class Session:
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
+    @property
+    def takes_tables(self):
+        """Element tables come from this client: one bound to a target app
+        (that app's elements only), or one on screen capture that reads the
+        app it works in (the last app it opened in Background, else the app
+        in front, never Freefall) and says so with the ax.elements
+        capability. Its frames already show the whole screen, so the table
+        adds the text and controls of one app on it. Never a local session."""
+        if self.local:
+            return False
+        return bool(self.target_app) or (self.capture_mode == "screen" and "ax.elements" in self.capabilities)
+
     def pointer(self):
         """The pointer lane, only for a remote client capturing one target app
         (Private mode). Screen capture and local sessions never get one.
@@ -1356,7 +1369,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if self.takes_tables else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1375,6 +1388,9 @@ class Session:
                 app_client=not self.local,
                 background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
+                # Every app client but Private mode: the frame shows the whole
+                # screen, so a click no table element names asks (UNNAMED_POINT).
+                whole_screen=not self.local and not self.private_capture,
                 # Drawing is a client feature: only a client that says it
                 # draws (capability `draw`) gets shapes, cards and ink.
                 draw="draw" in self.capabilities and not self.local,
@@ -2431,7 +2447,7 @@ class Session:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
                 decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
+                elements = self.elements if self.takes_tables else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()

@@ -263,7 +263,10 @@ final class AppState: ObservableObject {
     /// the model to a company not in it asks again before any frame or audio
     /// goes there.
     @Published var consent: Disclosure.Consent {
-        didSet { defaults.set(consent.stored, forKey: "disclosureRecipients") }
+        didSet {
+            defaults.set(consent.stored, forKey: "disclosureRecipients")
+            if consent.accepted != nil { defaults.set(consent.scope, forKey: "disclosureScope") }
+        }
     }
     /// Live was asked for, but its company is not accepted yet: the
     /// disclosure names it, and accepting turns Live on.
@@ -648,9 +651,11 @@ final class AppState: ObservableObject {
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
+        // No stored scope: accepted before the disclosure named covered-window text (scope 1).
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients(includeLive: false) },
+                                          scope: d.object(forKey: "disclosureScope") as? Int)
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -788,6 +793,18 @@ final class AppState: ObservableObject {
     func captureChanged(_ changed: Bool) {
         guard changed, session != nil else { return }
         connect()
+    }
+
+    /// Someone who accepted the disclosure before its scope widened (it now
+    /// names the text and controls of the app they ask Freefall to use, even
+    /// under another window) sees it once more. The session goes on as
+    /// before meanwhile: no covered-window text is sent until they accept
+    /// (ClientSession.coveredTextAllowed reads `consent.coversScope`).
+    func askWiderScopeOnce() {
+        guard consent.acceptedNarrowerScope,
+              defaults.integer(forKey: "disclosureScopeAsked") < Disclosure.consentScope else { return }
+        defaults.set(Disclosure.consentScope, forKey: "disclosureScopeAsked")
+        showDisclosure()
     }
 
     func acceptDisclosure() {
@@ -953,6 +970,7 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        askWiderScopeOnce()
         let check = brainURLCheck
         guard case .ok(let url) = check else {
             let why = BrainLaunch.refusal(check) ?? "Enter a valid ws:// or wss:// address in Settings > Brain."
@@ -1176,6 +1194,7 @@ final class AppState: ObservableObject {
         overlay.setVisibleToCapture(letModelSeeFreefall)
         overlay.drawing.setVisibleToModel(drawingsVisible)
         let s = ClientSession(config: cfg, overlay: overlay)
+        s.coveredTextAllowed = { [weak self] in self?.consent.coversScope ?? false }
         wire(s)
         status = .connecting
         session = s

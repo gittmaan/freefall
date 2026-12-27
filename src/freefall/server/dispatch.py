@@ -556,6 +556,15 @@ RECOVERY_HINTS = {
     "does. Click it by its position, or type into it with type #N; for a password field, click it, then type "
     '(type "text", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive '
     "mode.",
+    # Mac, Background mode: an Open or Save window drawn by the panel service
+    # is over the app; nothing was sent.
+    "file_window_unreachable": "a file window (Open or Save) is open there and Background mode cannot click or "
+    "type in it, so nothing was sent. Do the rest of the task without it if you can; otherwise ask the user with "
+    "say to close or use that window, or to switch to Drive mode.",
+    # Mac, Background mode with the whole screen shared: another app's window
+    # is over the app at that point; nothing was clicked.
+    "covered_by_window": "another app's window is over that place, so nothing was clicked. Use a listed element "
+    "(press #N, type #N), which works behind other windows, or ask the user with say to move that window.",
     # Windows, Background mode: refused before anything was sent to the app.
     "element_no_press": "that control has no press action, so nothing was pressed. Click it by its position, use "
     "another listed element that leads to the same place, or say so with say.",
@@ -1755,6 +1764,9 @@ class SessionBrain(Brain):
         # No task text stands behind these lines (gate.assess, `untasked`);
         # cleared when the batch ends.
         self.gate.untasked = untasked
+        # untasked=False is Instant: the user's own command at their pointer
+        # (UNNAMED_POINT does not ask it); cleared when the batch ends.
+        self._user_pointed = not untasked
         with self.acting():
             try:
                 for i, cmd in enumerate(commands, 1):
@@ -1783,6 +1795,7 @@ class SessionBrain(Brain):
                 # back to Listening: never leave the mouse button down.
                 await self._let_go_bounded("direct commands ended")
                 self.gate.untasked = False
+                self._user_pointed = False
         return self.confirmed
 
     async def _release_after_stalled_move(self):

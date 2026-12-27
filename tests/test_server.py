@@ -87,6 +87,7 @@ async def ack(ws, c, ok=True):
     )
 
 
+@pytest.mark.usefixtures("unnamed_points_run")
 def test_streaming_and_audio(monkeypatch):
     ready = asyncio.Event()
 

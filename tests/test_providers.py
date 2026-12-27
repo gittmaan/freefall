@@ -461,6 +461,80 @@ def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
     assert len(seen) == 2 and p.thinking is None
 
 
+def test_gemini_helium_default_thinking_and_stream_payload(mock, monkeypatch):
+    from freefall.providers.gemini import THINKING_HEADROOM, default_thinking
+
+    assert default_thinking("gemini-helium") == {"thinkingLevel": "low"}
+    assert default_thinking("models/gemini-helium") == {"thinkingLevel": "low"}
+    assert default_thinking("gemini-helium-live") is None
+
+    cfg = cfg_with(monkeypatch, GEMINI_API_KEY="g")
+    seen = mock(lambda _: gemini_reply("press return\n"))
+    p = get_provider("gemini:gemini-helium", cfg)
+    assert collect(p) == ["press return\n"]
+    gen = json.loads(seen[0].content)["generationConfig"]
+    assert gen["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert gen["maxOutputTokens"] == 50 + THINKING_HEADROOM
+    assert "temperature" not in gen
+
+    cu = get_provider("gemini-computer-use:gemini-helium", cfg)
+    assert cu.thinking_level == "low"
+
+
+def test_gemini_digitless_ids_get_the_gemini_4_thinking_default():
+    from freefall.providers.gemini import default_thinking
+
+    # Any Gemini ID with no number at all reads as Gemini 4, not only known names.
+    for model in ("gemini-helium", "gemini-boron", "Gemini-Xenon", "models/gemini-krypton-preview"):
+        assert default_thinking(model) == {"thinkingLevel": "low"}, model
+    for model in ("gemini-boron-live", "gemini-xenon-tts", "gemini-krypton-image"):
+        assert default_thinking(model) is None, model
+    # Digits but no gemini-N version: unchanged (read as 2.x, no Flash, model default).
+    assert default_thinking("gemini-robotics-er-2-preview") is None
+    # Numbered IDs keep their own defaults.
+    assert default_thinking("gemini-2.5-flash") == {"thinkingBudget": 0}
+    assert default_thinking("gemini-3.5-flash-lite") == {"thinkingLevel": "minimal"}
+    assert default_thinking("gemini-4-hydrogen") == {"thinkingLevel": "low"}
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gemini-helium",
+        "gemini-boron",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+    ],
+)
+def test_gemini_newer_models_send_no_temperature(mock, monkeypatch, model):
+    from freefall.providers.gemini import build_payload
+
+    seen = mock(lambda _: gemini_reply("press return\n"))
+    assert collect(get_provider(f"gemini:{model}", cfg_with(monkeypatch, GEMINI_API_KEY="g"))) == ["press return\n"]
+    assert "temperature" not in json.loads(seen[-1].content)["generationConfig"]
+    assert "temperature" not in build_payload(MSGS, (), 50, None, model=model)["generationConfig"]
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["gemini-3.1-flash-lite", "gemini-3-pro", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-robotics-er-2-preview"],
+)
+def test_gemini_older_models_keep_temperature(mock, monkeypatch, model):
+    from freefall.providers.gemini import build_payload
+
+    seen = mock(lambda _: gemini_reply("press return\n"))
+    assert collect(get_provider(f"gemini:{model}", cfg_with(monkeypatch, GEMINI_API_KEY="g"))) == ["press return\n"]
+    assert json.loads(seen[-1].content)["generationConfig"]["temperature"] == 0.2
+    assert build_payload(MSGS, (), 50, None, model=model)["generationConfig"]["temperature"] == 0.2
+    # Without a model the payload is unchanged from before.
+    assert build_payload(MSGS, (), 50, None)["generationConfig"]["temperature"] == 0.2
+
+
 def test_anthropic_rejects_stream_without_message_stop(mock, monkeypatch):
     mock(
         lambda r: sse(
