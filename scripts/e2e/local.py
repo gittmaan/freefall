@@ -60,6 +60,13 @@ def popen(argv: list[str], env: dict[str, str], log: Path) -> subprocess.Popen:
 
 
 BRAIN_PORT = 8765  # the brain's default port (freefall serve), where the app connects
+# Quits the Freefall app the way local_reset.sh does: a polite quit with an
+# 8 s cap, then a hard stop if it is still running.
+QUIT_APP = (
+    "/usr/bin/perl -e 'alarm 8; exec @ARGV' /usr/bin/osascript -e "
+    '\'if application "Freefall" is running then tell application "Freefall" to quit\' >/dev/null 2>&1; '
+    "sleep 1; pkill -9 -x Freefall 2>/dev/null; true"
+)
 
 
 def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -139,6 +146,13 @@ class LocalMac(TartVM):
         self.processes.append(self.launch(brain, env, logs / "brain.log"))
 
     def close(self) -> None:
+        # The app first, then its brain: a brain stopped under a running app
+        # reads to the app as a lost connection, and its "Lost the brain.
+        # Reconnecting" toast lands on the last case's video right after a
+        # correct answer (real-009-multiply, 26 Dec 2026). The next reset quits
+        # the app anyway, so nothing a case checks changes.
+        if self.processes:
+            self.exec(QUIT_APP, timeout=30, check=False)
         for p in self.processes:
             try:
                 os.killpg(p.pid, signal.SIGTERM)

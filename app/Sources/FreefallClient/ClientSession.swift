@@ -1225,7 +1225,10 @@ public final class ClientSession {
                     takeoverPending = false
                     halt(nack: nil)
                 }
-                overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                // The brain's "Paused" answering the user's stop keeps "Stopped" on screen.
+                if !(stopped && l.label == "Paused") {
+                    overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
+                }
                 events.label(l)
             }
         case EventType.commands:
@@ -1883,17 +1886,20 @@ public final class ClientSession {
         switch d {
         case .ignore: return
         case .interrupt: halt(nack: .userInput)
-        case .killAll:
-            halt(nack: .escape)
-            stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+        case .killAll: userStop()
         }
     }
 
+    /// Esc twice and the pill's Stop: the same stop, the same "Stopped" on
+    /// screen. The brain answers the nack with "Paused", or with nothing when
+    /// a touch already paused the task, so the client says it.
     public func userStop() {
-        stopped = true
         halt(nack: .escape)
+        stopped = true
+        overlay?.model.set(state: .paused, text: Self.stoppedLabel)
     }
+
+    static let stoppedLabel = "Stopped"
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {

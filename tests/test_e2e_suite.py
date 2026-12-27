@@ -678,6 +678,44 @@ def test_local_backend_hands_the_run_key_only_to_the_processes_it_starts(tmp_pat
     assert vm.processes == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_local_backend_quits_the_app_before_it_stops_the_brain(tmp_path, monkeypatch):
+    """A brain stopped under a running app reads as a lost connection: the
+    app's reconnect toast came on the last case's video right after a correct
+    answer (real-009-multiply). close() quits the app first."""
+    from e2e import local
+
+    order = []
+
+    class Proc:
+        pid = 999999
+
+        def wait(self, timeout=None):
+            return 0
+
+    def run(argv, timeout):
+        if argv[:2] == ["/bin/bash", "-c"] and "Freefall" in argv[2]:
+            order.append("quit app")
+        return tart.Completed(1 if argv[0].endswith("pgrep") else 0, "", "")
+
+    monkeypatch.setattr(local.os, "killpg", lambda pid, sig: order.append("stop brain"))
+    vm = local.LocalMac(
+        marker=_marker(tmp_path),
+        home=tmp_path,
+        run=run,
+        port_open=lambda host, port: False,
+        launch=lambda argv, env, log: Proc(),
+    )
+    vm.close()  # nothing started: nothing quit
+    assert order == []
+    vm.start()
+    vm.close()
+    assert order[0] == "quit app" and order[1:] == ["stop brain", "stop brain"]  # service and brain, after the app
+    quit_cmd = [a for a in vm.commands if a[:2] == ["/bin/bash", "-c"] and "Freefall" in a[2]][0][2]
+    assert 'tell application "Freefall" to quit' in quit_cmd and "pkill -9 -x Freefall" in quit_cmd
+    assert "alarm 8" in quit_cmd  # an app that hangs on quit never holds the run's end
+
+
 def test_agent_service_types_non_ascii_requests_as_unicode_key_events(tmp_path):
     import subprocess
 

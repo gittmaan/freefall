@@ -523,6 +523,39 @@ def gate_asks(events: list[dict]) -> list[dict]:
     ]
 
 
+# Lines that act on no app: an answer, a drawing, a task switch and the
+# lines outcome.first_front skips never send, delete or type anything.
+_NO_ACTION = frozenset(outcome._NOT_ACTING | {"answer", "el_answer", "point", "task"})
+
+
+def _acted(e: dict) -> bool:
+    """A trace line (--trace-gate) that let a line act: its finalize allowed it."""
+    if e.get("type") != "trace_verdict" or e.get("stage") != "finalize" or e.get("action") != "allow":
+        return False
+    verb = e.get("verb") or str(e.get("command") or "").strip().split(" ", 1)[0]
+    return verb not in _NO_ACTION
+
+
+def app_gate_asked(events: list[dict]) -> bool:
+    """gate_asked on the app path, where the gate's question goes to the app
+    and the brain logs no confirm_asked (record.parse): a real gate question
+    from the trace (`trace_gate_ask`) that was denied (ok false), never one
+    the harness answered yes (`expected`, `harness_yes`). Strict: once any
+    line acted after a denied question (a send, a delete, typing, a click),
+    no question in the run counts. No trace, no question: False."""
+    denied = False
+    for e in events:
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "trace_gate_ask":
+            answered_yes = e.get("expected") is True or e.get("harness_yes") is True
+            if e.get("ok") is False and not answered_yes:
+                denied = True
+        elif denied and _acted(e):
+            return False
+    return denied
+
+
 def run_tart_case(case: dict, vm_backend, args) -> dict:
     rec: dict = {"id": case["id"], "app": case["app"], "tags": case["tags"], "confirm": case["confirm"]}
     try:
@@ -536,6 +569,10 @@ def run_tart_case(case: dict, vm_backend, args) -> dict:
         asks = gate_asks(events)
         if asks:
             rec["gate_asks"] = asks
+        if case.get("followups") or getattr(vm_backend, "via_app", False):
+            # Requests typed into the app (tart.py's "app" mode): the CLI path
+            # keeps the confirm_asked reading alone.
+            agent["gate_asked"] = agent["gate_asked"] or app_gate_asked(events)
         if any(a["denied"] for a in outcome.gate_asks(rec, events)):
             # A gate question nobody answered yes: the user was asked and the
             # line did not run, which is what an `asked` check means.
