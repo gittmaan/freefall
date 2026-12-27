@@ -17,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.metadata
+import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -436,6 +438,13 @@ class Model:
         opts.log_severity_level = 3
         self.np, self.spec = np, spec
         self.options = {"language": language(m.languages)} if m.languages else {}
+        # The codes a per-utterance language hint may name. Whisper exports
+        # carry one <|xx|> token per language they know (Turbo adds <|yue|>);
+        # onnx-asr refuses a code without one, so any other hint detects.
+        self.hint_languages = set(m.languages)
+        if m.kind == "whisper":
+            tokens = json.loads((model_dir(spec) / "added_tokens.json").read_text(encoding="utf-8"))
+            self.hint_languages = {t[2:-2] for t in tokens if re.fullmatch(r"<\|[a-z]{2,3}\|>", t)}
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
@@ -449,7 +458,7 @@ class Model:
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
-        options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        options = {"language": language_hint} if language_hint in self.hint_languages else self.options
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 

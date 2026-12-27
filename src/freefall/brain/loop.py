@@ -1819,8 +1819,14 @@ class Brain:
             # No report named the app keys go to when the turn began (it came
             # just after): one read since names it under the same rule.
             self._plan_app = self.plan_app_now()
-        app, focus_before = self._plan_app, self._focus
         switched = self._focus_unknown_after_switch()
+        if switched:
+            # Another app came to the front by no line of the brain's: the
+            # app the turn began in may no longer get the keys. Unknown for
+            # the rest of the turn, which every check reads as stricter.
+            self._plan_app = None
+            self._plan_app_lost = True
+        app, focus_before = self._plan_app, self._focus
         # The gate also reads the names of what is scrolled out of view
         # (`offscreen`): "Card number" up the page makes "Expiry date" ask.
         screen = [*self.table.elements.values(), *self.table.offscreen] if self.table is not None else []
@@ -1854,9 +1860,9 @@ class Brain:
             # count here, as before, so a one-word secret never asks less.
             secret = focused or ([self._focus, self._report_element()] if switched else [])
             out += [f for f in secret if f and always_ask_target(f, screen, weak=True)]
-            if v == "press" and not focused:
-                # Focus unknown: the paste may land in any card or password
-                # field on the screen.
+            if not focused:
+                # Focus unknown: the paste or the typed word may land in any
+                # card or password field on the screen (typed: public #3208).
                 out += [e for e in screen if text_field(e) and always_ask_target(e, screen, weak=True)]
         if v in ("type", "el_type") and any(c in a["text"] for c in " \n\r") and not self._client_stale:
             # The client says a button has focus (a dialog's default button):
@@ -1882,6 +1888,11 @@ class Brain:
                 blind = self._table_blind()
             elif (focus_key or (v == "type" and any(c in a["text"] for c in " \n\r"))) and not targets:
                 blind = "the focused element is unknown"  # as the gate words it
+            elif v == "type" and not self._focus_at.get(id(cmd)):
+                # One word typed where nothing is known to have focus, on a
+                # frame whose table could not be read, may go into a password
+                # or card field nobody saw (public #3208).
+                blind = self._table_blind()
         if not blind and self.cfg.whole_screen and not self._user_pointed:
             blind = self._unnamed_point(cmd)
         # What the client's newest table has at the point, when it was read
@@ -1969,9 +1980,15 @@ class Brain:
     def _secure_focus_asks(self, cmd: Command, v: Verdict) -> Verdict:
         """Space or Return into a password field the client found (it
         refused typing there) asks, whatever the confirmations setting."""
-        if self._secure_focus and v.action != "deny" and not v.force and presses_focus(cmd):
+        if self._secure_focus and v.action != "deny" and presses_focus(cmd):
             if command_element(cmd) is None:
                 why = SECURE_FOCUS_REASON
+                if v.force:
+                    # It asks anyway (a terminal, unknown focus): the
+                    # password field is the stronger reason, named first.
+                    if v.reason.startswith("always asks: credentials"):
+                        return v
+                    return replace(v, action="confirm", reason=f"{why}; {v.reason}")
                 return Verdict("confirm", why, v.risk, v.decision_ms, v.backend, force=True)
         return v
 
@@ -4797,7 +4814,19 @@ class Brain:
             self._note_wait("settle", step)
             changed = step.changed
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is None and not moved and self._last_mutating_cmd is not None:
+            if changed is None and not moved and self._last_mutating_cmd is not None and self._frames_held_now():
+                # No picture came because the client holds them (the window
+                # was minimized, public #3401): the screen is unknown, not
+                # unchanged. The next turn and a done check wait for a fresh
+                # picture (_wait_frames) and judge on that one.
+                cmd = self._last_mutating_cmd
+                held = self.frames_held() if self.frames_held else None
+                why = f" ({held[0]})" if held else ""
+                self.feedback.append(
+                    f"The app stopped sending the screen after {cmd.as_written}{why}, so its effect is not known. "
+                    "Check the new picture before doing it again."
+                )
+            elif changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True

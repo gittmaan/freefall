@@ -296,6 +296,14 @@ pub struct ClientState {
     /// a value, never another app's. Absent: nothing focused, or unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ax_focus: Option<brain::AxFocus>,
+    /// While the client sends no frames because the Private-mode target has
+    /// no window on screen (minimized, on another desktop): the reason, and
+    /// since when (session clock). Absent once frames flow again; every
+    /// report carries it, since one without it ends the brain's hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_held: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_held_since: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

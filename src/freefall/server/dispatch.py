@@ -1722,13 +1722,16 @@ class SessionBrain(Brain):
         if held:
             self._log("say_quiet", status=result.status, held=len(held), shown=len(shown))
 
-    async def raw(self, lines, untasked=True, *, frame=None):
+    async def raw(self, lines, untasked=True, *, frame=None, check=None):
         """Run command lines the caller wrote (MCP act, Live act, Insert,
         Instant) through the gate and the client. `untasked`: no task text
         stands behind them, so a pixel line on no known element asks when the
         offline check scores it (gate.assess); Instant passes False, the
         user's own spoken command at their pointer. `frame`: the frame the
-        lines were mapped on (Instant's pointer), else the newest."""
+        lines were mapped on (Instant's pointer), else the newest. `check`:
+        called with the element table the lines were parsed with, before any
+        line runs; it raises to send none of them (an instant named press
+        whose control the table no longer names alone)."""
         if frame is None:
             frame = self.ring.newest()
         if not frame or not lines:
@@ -1748,6 +1751,8 @@ class SessionBrain(Brain):
         # The table read for this frame, as a planner turn waits for it
         # (BrainLoop._turn): the client sends it just after the frame.
         table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        if check is not None:
+            check(table)
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")

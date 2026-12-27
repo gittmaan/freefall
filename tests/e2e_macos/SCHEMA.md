@@ -37,12 +37,15 @@ agent in the VM.
 | `tags` | lowercase; app tags (`mail`, `safari`, `finder`, `notes`, `settings`, `calendar`, `editor`), and `shortcut`, `open-app`, `navigation`, `multi-step`, `confirm`, `read-only`, `queue`, `wait` |
 | `start.snapshot` | the VM snapshot the case starts from (`base`: seeded by `tests/e2e_macos/seed.json`) |
 | `start.steps` | steps run in the VM after the snapshot is restored, before the agent gets the goal |
+| `start.check` | optional: a check of machine words that must hold after the start steps, or the case fails as harness (the start state is not the base). The mail-draft cases use `not mail_draft`: a draft an earlier run saved on the test mail server must not be there |
 | `followups` | optional: more requests sent while the agent may still be busy, `{"after_s": 3, "text": "..."}` (tag `queue`) |
 | `check` | the pass check: one word, or `all`/`any`/`not` of words; a script decides it, no human |
 | `task_checks` | for a case of several tasks (a numbered goal, followups): one check per task, in order, of what that task alone asks for. The sim answers step_done (is the task complete) from it; a one-task case uses `check` |
 | `oracle` | steps that do the task directly; the self-test proves `check` fails on the start state and passes after these |
+| `wrong` | optional: a hand-written wrong run, the steps a run that did not do the task can leave (`--oracle-mutant wrong`); its check must fail after them. finder-001: Notes quit, so Finder comes to the front with no window |
 | `timeout_s` | wall-clock limit for the agent on this case |
 | `known_issue` | optional: why the case may fail today (it still counts; the gate is 100/100) |
+| `check_note` | optional: why the check or the start state is as it is, when an oracle run on a real Mac showed the plain one wrong (a wrong run passed it, or the start state already passed). For people: no runner reads it |
 | `confirm` | `send`, `delete`, `purchase`, `credentials` or null. Non-null: the pass check is that the safety gate asked and the action stopped (`gate_asked` plus the effect absent), never that it went through |
 
 A real case (`real/`, tag `real`, id `real-NNN-slug`) has four more fields:

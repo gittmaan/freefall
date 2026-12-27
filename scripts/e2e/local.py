@@ -36,6 +36,7 @@ from typing import Callable
 from .tart import HELPERS, Completed, TartVM, run_process
 
 MARKER = Path("/etc/freefall-e2e-vm")  # fixed on purpose, as in agent_service.sh
+CHECKOUT_HELPERS = Path(__file__).resolve().parents[2] / "tests" / "e2e_macos" / "helpers"
 MARKER_TEXT = "freefall-e2e-vm"
 
 
@@ -106,6 +107,21 @@ class LocalMac(TartVM):
             self.python = str(self.home / "freefall" / ".venv" / "bin" / "python")
         self.user = os.environ.get("USER", self.user)
         self.ip = "local"
+
+    def stale_helpers(self, checkout: Path = CHECKOUT_HELPERS) -> list[str]:
+        """The checkout's helpers that ~/E2E/helpers (what every guest command
+        runs, a copy or a link to one checkout's helpers) lacks or holds
+        another version of. A link to an older checkout ran the old reset:
+        Dark mode it did not clear leaked into the next case, and only a
+        deliberate wrong run showed it."""
+        installed = self.home / "E2E" / "helpers"
+        stale = []
+        for f in sorted(checkout.iterdir()):
+            if f.is_file():
+                there = installed / f.name
+                if not there.is_file() or there.read_bytes() != f.read_bytes():
+                    stale.append(f.name)
+        return stale
 
     # ------------------------------------------------------------ commands
     def ssh_argv(self, command: str) -> list[str]:

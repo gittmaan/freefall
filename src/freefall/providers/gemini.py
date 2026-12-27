@@ -33,13 +33,18 @@ def _model_version(model: str) -> tuple[int, int]:
     return 2, 0
 
 
-def _supports_temperature(model: str) -> bool:
+def supports_temperature(model: str) -> bool:
     """False for models that deprecate `temperature`: Gemini 3.5 Flash and
     Flash-Lite, 3.6, 3.7 and 3.8 Flash, and every Gemini 4 model. They ignore
     it today (HTTP 200) and Google says later models may reject it with HTTP
-    400. Earlier models (3.1, 3.0, 2.x) keep it."""
+    400. Google lists only Flash and Flash-Lite at 3.5 and later 3.x versions,
+    so Gemini 3.x Pro models keep it, as do 3.1, 3.0 and 2.x."""
     major, minor = _model_version(model)
-    return major < 3 or (major == 3 and minor < 5)
+    if major >= 4:
+        return False
+    if major == 3 and minor >= 5:
+        return "flash" not in model.lower()
+    return True
 
 
 def default_thinking(model: str) -> dict | None:
@@ -132,7 +137,7 @@ def build_payload(
         contents[-1]["parts"] = parts + contents[-1]["parts"]
     gen: dict = {"maxOutputTokens": output_budget(max_tokens, thinking)}
     # No model given (older callers): keep the old payload.
-    if not model or _supports_temperature(model):
+    if not model or supports_temperature(model):
         gen["temperature"] = 0.2
     if thinking:
         gen["thinkingConfig"] = dict(thinking)

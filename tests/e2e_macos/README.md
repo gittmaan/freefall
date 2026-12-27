@@ -480,7 +480,19 @@ almost nothing and is deleted after the case.
    `seed.json` as a shell script; run it in the VM as `tester`. Mail: add a
    local test account (a mail server inside the VM, never a real mailbox),
    import `~/E2E/mail/E2E Inbox.mbox`, and make the `E2E Inbox`, `Archive`
-   and `Receipts` mailboxes top-level. Calendar: calendars `Work` and `Home`.
+   and `Receipts` mailboxes top-level. Drafts need that account's server to
+   be up: with nothing listening, Mail asks for the account's password and
+   `save` on a draft never returns (AppleEvent timed out, -1712). With it,
+   Mail saves a draft in the background, about 16 s after `save` returns
+   (macOS 26.6), so the `mail_draft` check looks again every second for up
+   to 40 s. The script writes the day it ran to `~/E2E/seed_day`: the seed's
+   Calendar events sit at day offsets from that day, so a Calendar case (its
+   app is Calendar, or it has an event word) fails as harness on another day.
+   Seed the base again on the day of a run.
+   The seed makes Calendar's `Work` and `Home` calendars when they are missing,
+   and the `Notes` folder in Notes' local account (a Notes never set up past
+   its first launch has none, and every note step then fails with "Can't get
+   folder").
    Code editor: the editor `vocab.EDITOR_APP` names.
 5. Install Freefall from a build of dev main into `~/freefall` (`make venv`),
    grant its permissions (Accessibility, Screen Recording) inside the VM, and
@@ -529,7 +541,13 @@ python3 scripts/e2e_suite.py --backend local --live \
   --machine-id <name> --results runs/macos-real/latest.json --cases 100 --check
 ```
 
-- It refuses to start (exit 3) without the VM marker, like the agent service.
+- It refuses to start (exit 3) without the VM marker, like the agent service,
+  and when `~/E2E/helpers` is not this checkout's `tests/e2e_macos/helpers`
+  (it names the files that differ). Every guest command, the reset too,
+  runs what `~/E2E/helpers` holds, a copy or a link to one checkout's
+  helpers, so running from another checkout or worktree means pointing it at
+  that one first. A link to an older checkout once ran a reset that left Dark
+  mode set into the next case.
 - Set up the machine as in steps 2 to 6 above, with the logged-in user as the
   test user and `~/freefall` pointing at the build. Install no LaunchAgent
   for the agent service: the runner starts `agent_service.sh` itself, and a
@@ -538,16 +556,47 @@ python3 scripts/e2e_suite.py --backend local --live \
   (`defaults write ai.freefall.app autoStartBrain -bool false`) so it uses
   that brain.
 - After seeding, save the base state once:
-  `~/E2E/helpers/local_reset.sh save`. Before every case the runner runs
+  `~/E2E/helpers/local_reset.sh save`. Its time (`~/E2E/base/saved_at`) is
+  the seed day the Calendar cases check: a base saved on another day fails
+  them as harness, so seed and save it again on the day of a run. Before every case the runner runs
   `local_reset.sh restore`: the apps quit, and the test folders, the Trash,
   the Mail, Notes, Calendar, Safari and TextEdit data, saved window state,
   the `defaults` the cases set and the clipboard come back from that copy.
+  Calculator starts at 0 with no history (its last input and history are
+  cleared, not copied back). On macOS 26 the calendar daemon `calaccessd` is
+  booted out of launchd before Calendar's data is copied and bootstrapped
+  after: a `kill -9` per case makes launchd throttle its respawn
+  exponentially, and after a few cases Calendar opened with no window.
   It also refuses to run without the marker.
 - At the end of the run the runner quits the Freefall app first, then stops
   the agent service and the brain. A brain stopped under a running app reads
   to the app as a lost connection, and its "Lost the brain. Reconnecting"
   notice landed on the last case's video right after a correct answer. The
   next run's first reset quits the app anyway, so no case result changes.
+- `--agent oracle` runs each case's oracle steps as guest commands on the
+  real apps, with no agent service, no brain and no model: the check must
+  fail at the start and pass after the oracle. `--oracle-mutant drop-last`
+  is the same run done wrong on purpose: the last step the oracle runs is
+  left out (when an `agent_fail` stops the list, that one, so the rest
+  runs), and a case passes only when its check then fails.
+  `--oracle-mutant wrong` runs a case's own `wrong` steps instead (finder-001).
+  A check that could not answer in a wrong run (a timeout, an app it could
+  not reach) counts as not caught. Together they show the check tells done
+  from not done on a real Mac:
+
+  ```sh
+  python3 scripts/e2e_suite.py --backend local --agent oracle --tag finder,notes --check
+  python3 scripts/e2e_suite.py --backend local --agent oracle --oracle-mutant drop-last --tag finder,notes --check
+  ```
+- An `open_url` step (start state or oracle) runs `open -a Safari URL`
+  (with Safari open, that is a new tab) and returns only once the front
+  document's URL shows the page (60 s at most); it fails otherwise. On
+  test VMs (macOS 26.6, a virtual GPU) WebKit's GPU process keeps
+  going unresponsive and Safari restarts it: a local test page takes 3 to
+  30 s to load (often 30) and can render blank, so a model run there may see
+  an empty page even though the URL and title are right. Since each
+  `open_url` is a new tab, a start state of two `open_url` steps leaves no
+  Back history between them (safari-012).
 - `--via app` types every request into the app, the one-request cases too.
   The full-screen CLI gets no element table (the brain takes one only from
   a client limited to one app), so there every Space or Return press has

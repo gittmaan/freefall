@@ -5,6 +5,19 @@ import Testing
 @testable import FreefallClient
 @testable import FreefallCore
 
+/// The app a whole-screen table is read from, as the session sees it (name,
+/// pid, bundle). A fixture, not this test process: a test process that
+/// LaunchServices has not registered yet (seen under load) has no name and
+/// pid -1, so a test built on NSRunningApplication.current failed on the
+/// machine, not on the code.
+private final class FixtureApp: NSRunningApplication {
+    static let name = "Fixture App 7f3c"
+    override var localizedName: String? { Self.name }
+    override var processIdentifier: pid_t { 4242 }
+    override var bundleIdentifier: String? { "ai.freefall.fixture-7f3c" }
+    override var bundleURL: URL? { nil }
+}
+
 /// Element tables with the whole screen shared and no target app: one app's
 /// table, the app commands go to. Offline: no capture, no posted events.
 @Suite struct ScreenTablesTests {
@@ -70,7 +83,7 @@ import Testing
         cfg.captureMode = .screen
         cfg.mode = .background
         let s = ClientSession(config: cfg)
-        let me = NSRunningApplication.current
+        let me: NSRunningApplication = FixtureApp()
         s.screenTableApp = { me }
         let pid = me.processIdentifier
         // Another app's window over the top-left corner.
@@ -92,7 +105,7 @@ import Testing
         #expect(read.get()?.kept == [false, true, true])
     }
 
-    /// A whole-screen session reading this test process's table, with one
+    /// A whole-screen session reading the fixture app's table, with one
     /// element under another app's window ("Secret note") and one in view.
     /// Returns what goes out.
     @MainActor
@@ -102,7 +115,7 @@ import Testing
     }
 
     /// The same session, with `rows` (role, title, value, top-left) read
-    /// for this test process; everything that goes out.
+    /// for the fixture app; everything that goes out.
     @MainActor
     func published(task: TaskUpdated?,
                    rows: [(String, String, String?, Double)] = [("AXButton", "Secret note", nil, 10), ("AXButton", "Visible", nil, 100)],
@@ -114,7 +127,7 @@ import Testing
         cfg.captureMode = .screen
         cfg.mode = .background
         let s = ClientSession(config: cfg)
-        let me = NSRunningApplication.current
+        let me: NSRunningApplication = FixtureApp()
         let pid = me.processIdentifier
         s.screenTableApp = { me }
         s.coveredTextAllowed = { coveredText }
@@ -153,7 +166,7 @@ import Testing
             #expect(t.titles == ["Visible"] && t.covered == nil)
         }
         // A model-added task's words name no app.
-        let name = try #require(NSRunningApplication.current.localizedName)
+        let name = FixtureApp.name
         let model = try await publishedTable(task: TaskUpdated(taskID: "2", state: "active", title: "use \(name)", origin: "model"))
         #expect(model.titles == ["Visible"] && model.covered == nil)
     }
@@ -163,7 +176,7 @@ import Testing
         // field under another window and one in view, both given every text
         // attribute, go out as role and frame only. Another app's covered
         // password field is not listed at all.
-        let name = try #require(NSRunningApplication.current.localizedName)
+        let name = FixtureApp.name
         let rows: [(String, String, String?, Double)] = [
             ("AXSecureTextField", "Bank password", "hunter2", 10), ("AXSecureTextField", "PIN", "4321", 100),
             ("AXButton", "Visible", nil, 120),
@@ -185,7 +198,7 @@ import Testing
     /// (an acceptance of the older text), even the task's target app lists
     /// only what is in view, as before.
     @MainActor @Test func noCoveredTextBeforeTheWiderDisclosureIsAccepted() async throws {
-        let name = try #require(NSRunningApplication.current.localizedName)
+        let name = FixtureApp.name
         let task = TaskUpdated(taskID: "5", state: "active", title: "tidy up in \(name) please", origin: "user")
         let before = try await published(task: task, coveredText: false)
         #expect(before.infos.compactMap(\.title) == ["Visible"] && before.covered == nil)
@@ -213,7 +226,7 @@ import Testing
     }
 
     @MainActor @Test func theTaskTargetAppListsItsCoveredElementsMarked() async throws {
-        let name = try #require(NSRunningApplication.current.localizedName)
+        let name = FixtureApp.name
         let t = try await publishedTable(task: TaskUpdated(taskID: "3", state: "active", title: "tidy up in \(name) please",
                                                           origin: "user"))
         #expect(Set(t.titles) == ["Secret note", "Visible"])
