@@ -90,7 +90,7 @@ import Testing
             s.chooseModel("gw")
             let note = try #require(s.customProviderNote)
             #expect(note.contains("cannot use its key"))
-            #expect(!note.contains("9f8e7d6c"))  // never echo the value
+            #expect(!note.contains("EXAMPLE-VALUE"))  // never echo the value
             // The provider is still listed and still selectable: the user
             // needs to see which table is wrong.
             #expect(s.providerChoices.map(\.name).contains("gw"))

@@ -66,7 +66,7 @@ import Testing
         // And Settings is told why, so a task failing on a missing key is not
         // the first the user hears of it.
         #expect(pasted?.keyError?.contains("NAME of an environment variable") == true)
-        #expect(pasted?.keyError?.contains("sk-live") == false)
+        #expect(pasted?.keyError?.contains("PASTED-EXAMPLE") == false)
     }
 
     @Test func settingsListHasTheCustomProvidersAndNotTheShadowedOne() {

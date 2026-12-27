@@ -8,7 +8,9 @@ import Testing
 /// The key check before saving: request shape and verdicts, with a stub network.
 @Suite struct KeyCheckTests {
     @Test func everyKeyProviderHasAFreeCheckWithTheKeyInAHeader() throws {
-        for p in BrainLaunch.providers where p.keyAccount != nil {
+        // Built-ins only: a custom [providers.NAME] table from the machine's
+        // real config would make this test depend on ~/.config/freefall.
+        for p in BrainLaunch.builtinProviders where p.keyAccount != nil {
             let r = try #require(KeyCheck.request(provider: p.name, key: " sk-test \n"), "\(p.name) has no check")
             #expect(r.httpMethod == "GET")
             #expect(r.url?.scheme == "https")

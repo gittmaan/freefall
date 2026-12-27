@@ -9,7 +9,10 @@ import Testing
 @MainActor
 @Test func everyKeyProviderCanBeConfiguredManuallyInOnboarding() {
     let offered = Set(OnboardingView.manualProviders.map(\.value))
-    for provider in BrainLaunch.providers where provider.keyAccount != nil {
+    // Built-ins only: a custom [providers.NAME] table comes from the config
+    // file, not onboarding, and reading it here would make this test depend
+    // on the machine's real ~/.config/freefall/config.toml.
+    for provider in BrainLaunch.builtinProviders where provider.keyAccount != nil {
         #expect(offered.contains(provider.name), "\(provider.name) is missing from Configure manually")
     }
 }

@@ -35,8 +35,11 @@ CHECKS = {
 FLOOR_MS = 0.5
 # Linear growth doubles the time when the input doubles; quadratic is 4x.
 MAX_RATIO = 3.0
-# Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
-CAP_MS = 10.0
+# The slowest unit at the cap takes about 6-8 ms on an M-series Mac (the deny
+# alternation is wider than when this cap was set at 2.5 ms), and more on a
+# Windows CI runner. The growth check (3x) stays the real guard; this only
+# bounds an exponential case, which ABORT_MS also catches at smaller sizes.
+CAP_MS = 25.0
 # A search this slow at a small size is exponential: fail before larger ones.
 ABORT_MS = 200.0
 

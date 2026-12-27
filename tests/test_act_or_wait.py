@@ -331,13 +331,14 @@ def test_real_ring_waits_while_frames_keep_changing_and_stops_on_a_stop():
     assert out2.reason == "stopped" and stop_s < 1.0
 
 
-def run_with_changes(brain, changes, gap=0.1):
-    """brain.run while the screen changes `changes` times, `gap` apart."""
+def run_with_changes(brain, changes, gap=0.1, first_gap=None):
+    """brain.run while the screen changes `changes` times, `gap` apart.
+    `first_gap`: when the first change lands (the run's start by default)."""
 
     async def go():
         async def animate():
-            for _ in range(changes):
-                await asyncio.sleep(gap)
+            for i in range(changes):
+                await asyncio.sleep(first_gap if i == 0 and first_gap is not None else gap)
                 brain.ring.push(Frame(b"", W, H, brain.clock.now(), meta={"changed_rect": [0, 0, 600, 400]}))
 
         task = asyncio.create_task(animate())
@@ -389,12 +390,17 @@ def test_esc_twice_ends_a_wait_line_at_once():
 
 
 def test_the_decision_judge_plugs_into_a_run():
+    # The changes must land after the wait line starts: frames pushed while
+    # the reply still streams do not count as changes after `since`, and on a
+    # slow runner (a Windows CI) the whole run then ends at the cap with the
+    # judge never asked. A 1 s first gap keeps both pushes well inside the
+    # wait on any runner.
     decider = FakeDecider(
         {"risk": 0, "step_done": 0.9, "page_loading": 0.05, "sheet_opening": 0.05, "agent_acting": 0.0}
     )
-    brain, _, _, _ = make('wait 2000\ndone "waited"\n', decider=decider, app_response_timeout_s=0.1)
+    brain, _, _, _ = make('wait 3000\ndone "waited"\n', decider=decider, app_response_timeout_s=0.1)
     brain.wait_judge = DecisionJudge(decider)
-    result, _ = run_with_changes(brain, 2)
+    result, _ = run_with_changes(brain, 2, first_gap=1.0)
     assert result.status == "done"
     assert any(c["questions"] == ["page_loading", "sheet_opening", "agent_acting"] for c in decider.calls)
     assert brain.last_wait.asks >= 1

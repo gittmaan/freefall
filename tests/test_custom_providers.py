@@ -195,7 +195,7 @@ def test_a_pasted_key_sends_nothing_and_never_reaches_output(monkeypatch, capsys
     # doctor's output and in the app's error text; failing the whole config
     # would make every command fail (doctor included). So the provider stays
     # listed with no key, and says what is wrong, without echoing the value.
-    secret = "PASTED-EXAMPLE-VALUE"
+    secret = "PASTED-EXAMPLE-VALUE"  # not a real key shape; gitleaks-safe
     cfg = _config(
         monkeypatch,
         extra=f'\n[providers.pasted]\nadapter = "openai-compatible"\nbase_url = "https://x.example.com/v1"\n'
