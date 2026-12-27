@@ -266,6 +266,19 @@ struct NodeRead {
     }
 }
 
+/// A CFString global exported by HIServices, by name: the 27.3 accessibility
+/// constants exist only in the 27.3 SDK, and the app must also build with an
+/// older one (CI's macos-26 image). Nil when the system has no such symbol.
+/// The symbol addresses a storage cell holding the CFString, so the value is
+/// read through the pointer, not from the symbol address itself.
+enum HIServices {
+    static func constant(_ name: String) -> String? {
+        guard let handle = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/HIServices", RTLD_LAZY | RTLD_LOCAL),
+              let sym = dlsym(handle, name) else { return nil }
+        return sym.assumingMemoryBound(to: CFString?.self).pointee as String?
+    }
+}
+
 public enum AXPermission {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
@@ -274,10 +287,14 @@ public enum AXPermission {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         if #available(macOS 27.3, *) {
             // 27.3 asks per target. Without the target key the request is
-            // logged as display=noShow and the user is never asked.
-            let target = kAXTrustedCheckOptionTargetBundleIdentifier as String
-            let all = (kAXTrustedCheckTargetAllApplications as NSString) as String
-            return AXIsProcessTrustedWithOptions([target: all, key: prompt] as CFDictionary)
+            // logged as display=noShow and the user is never asked. The two
+            // constants ship only in the 27.3 SDK, so they are read from the
+            // framework at run time: building with an older SDK (CI's
+            // macos-26 image) would not find the names at compile time.
+            if let target = HIServices.constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+               let all = HIServices.constant("kAXTrustedCheckTargetAllApplications") {
+                return AXIsProcessTrustedWithOptions([target: all, key: prompt] as CFDictionary)
+            }
         }
         return AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)
     }
