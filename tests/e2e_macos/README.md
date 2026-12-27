@@ -271,6 +271,7 @@ python3 scripts/e2e_suite.py --tag real --dry-run                 # list and val
 python3 scripts/e2e_suite.py --tag real --agent oracle --check    # every check fails before, passes after
 python3 scripts/e2e_suite.py --tag compound --agent first-part    # requests of several parts, split or not
 python3 scripts/e2e_suite.py --tag real --have Numbers,network    # apps this machine has beyond the base
+python3 scripts/e2e_suite.py --tag real --platform macos --check --results FILE  # re-check a macOS-only run
 python3 scripts/e2e_taxonomy.py <results.json> --mode background  # the ranked cause table of a recorded run
 ```
 
@@ -287,7 +288,11 @@ Adobe Premiere Pro, network, GNOME), and runs only where both exist; the
 others are listed as skipped. The sim runs every case, so the oracle
 self-test covers all of them. Windows checks are PowerShell
 (`helpers/win_uia.ps1` for UI Automation), Linux checks bash
-(`helpers/atspi_value.py` for AT-SPI).
+(`helpers/atspi_value.py` for AT-SPI). `--platform macos|windows|linux`
+narrows any selection to one platform's cases, after `--tag` (a case with
+no `platform` is macos); a `--results` re-check uses the same narrowed
+selection, so a file from one platform's machines checks clean against
+that platform's cases alone.
 
 Tags: `compound` (several requests in one: 2, 3 and 5 parts, joined by
 "and", "then", commas or a numbered list, in English and French),

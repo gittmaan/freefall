@@ -153,14 +153,21 @@ private func signInState(after: ChatGPTPlan.SignIn) -> (AppState, () -> [CodexLa
 
 /// A child of `codex login` that keeps the output pipe open after codex
 /// exits must not hold up the end of the sign-in: the last read never waits.
+/// Judged by the child, not by runner speed: the child writes a file when its
+/// sleep ends, so a runner that waited for the child finds that file, and one
+/// that did not finds none. `done` reaches the test through the main queue,
+/// which other main-actor tests can hold for seconds (7.2 s seen on a public
+/// runner), so a wall-clock bound near the work itself is not used.
 @Test func theRunnerEndsWhenCodexExitsEvenIfAChildKeepsTheOutputOpen() async throws {
+    let childSleep = 30.0
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("codex-stub-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
+    let childEnded = dir.appendingPathComponent("child-ended")
     let stub = dir.appendingPathComponent("codex")
     let script = """
     #!/bin/sh
-    sleep 10 &
+    (sleep \(Int(childSleep)); : > '\(childEnded.path)') &
     echo 'navigate to: https://auth.openai.com/oauth/authorize?state=kept'
     exit 0
     """
@@ -174,7 +181,8 @@ private func signInState(after: ChatGPTPlan.SignIn) -> (AppState, () -> [CodexLa
             DispatchQueue.main.async { cont.resume(returning: (seen, code)) }
         })
     }
-    #expect(Date().timeIntervalSince(started) < 5)
+    #expect(!FileManager.default.fileExists(atPath: childEnded.path), "the sign-in waited for codex's child")
+    #expect(Date().timeIntervalSince(started) < childSleep)
     #expect(result.0?.absoluteString == "https://auth.openai.com/oauth/authorize?state=kept")
     #expect(result.1 == 0)
 }
@@ -197,17 +205,26 @@ private func signInState(after: ChatGPTPlan.SignIn) -> (AppState, () -> [CodexLa
 }
 
 /// A process that ignores SIGTERM is killed after the grace period.
+/// No fixed waits: the shell writes a ready file once its trap is set, and the
+/// kill gets a long deadline (a process never killed runs forever, so a slow
+/// runner cannot pass a real regression).
 @Test func stopKillsAProcessThatIgnoresSIGTERM() async throws {
+    let ready = FileManager.default.temporaryDirectory.appendingPathComponent("trap-ready-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: ready) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = ["-c", "trap '' TERM; while true; do sleep 0.1; done"]
+    p.arguments = ["-c", "trap '' TERM; : > \"$0\"; while true; do sleep 0.1; done", ready.path]
     p.standardOutput = FileHandle.nullDevice  // never the test runner's output
     p.standardError = FileHandle.nullDevice
     try p.run()
     defer { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
-    try await Task.sleep(nanoseconds: 200_000_000)  // the trap is set
+    let trapSet = Date().addingTimeInterval(30)
+    while !FileManager.default.fileExists(atPath: ready.path), Date() < trapSet {
+        try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    try #require(FileManager.default.fileExists(atPath: ready.path), "the shell never set its trap")
     AppState.stop(p, grace: 0.3)
-    let deadline = Date().addingTimeInterval(5)
+    let deadline = Date().addingTimeInterval(30)
     while p.isRunning, Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
     #expect(!p.isRunning)
     #expect(p.terminationReason == .uncaughtSignal)

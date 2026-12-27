@@ -1648,6 +1648,20 @@ WINDOWS_SEND_COMBOS = [{"control", "return"}, {"option", "s"}]
 # element (the table element of the last `focus #N` / `type #N`, and the
 # client's `ax_focus` report).
 FOCUS_KEYS = {"return", "space"}
+# Control+M and Control+J type a carriage return and a line feed, and
+# Control+O runs the line in a shell (bash and zsh): each submits a terminal
+# line or a field like Return does. Matched with sides folded
+# (rightcontrol is control) and with keys already held.
+RETURN_CHORDS = [{"control", "m"}, {"control", "j"}, {"control", "o"}]
+
+
+def return_chord(keys: Iterable[str]) -> bool:
+    """`keys` down together put Return down: Return itself, with any
+    modifiers, or a RETURN_CHORDS chord."""
+    down = {_unside(k) for k in keys}
+    return "return" in down or any(c <= down for c in RETURN_CHORDS)
+
+
 SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"}
 # Delete (Backspace) and Forward Delete erase text in a text input, and delete
 # what is selected everywhere else: a mail in Mail, an event in Calendar, a
@@ -1663,6 +1677,10 @@ DELETE_REASON = "where Delete may delete what is selected"
 # message, submit a form or post: a chat composer is a text area like any
 # other.
 TEXT_INPUT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox", "document"}
+# A terminal as its own role (Linux AT-SPI "terminal"): Return there runs the
+# line. Kept apart from TEXT_INPUT_ROLES, where Delete only erases text: in
+# a terminal the Delete floor still asks as before.
+TERMINAL_ROLES = {"terminal"}
 # Single-line inputs, where a search or address field's Return only searches
 # or opens the address. A text area or document is never one of these.
 SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "combobox"}
@@ -1707,12 +1725,14 @@ def submits_one_line(text: str) -> bool:
     return not _SCRIPT_SCHEME.match("".join(ch for ch in body if unicodedata.category(ch) != "Cf"))
 
 
-def presses_return(cmd: Command) -> bool:
+def presses_return(cmd: Command, held: Iterable[str] = ()) -> bool:
     """`press` or `hold` of Return, with or without modifiers (Enter is the
-    same key: commands.py maps it to return)."""
+    same key: commands.py maps it to return), or of a chord that submits
+    like it (RETURN_CHORDS: Control+M, Control+J, Control+O), also with
+    Control already held (`held`)."""
     if cmd.verb == "press":
-        return "return" in cmd.args["keys"]
-    return cmd.verb == "hold" and cmd.args.get("key") == "return"
+        return return_chord([*cmd.args["keys"], *held])
+    return cmd.verb == "hold" and return_chord([str(cmd.args.get("key")), *held])
 
 
 def search_or_address_field(el: dict) -> bool:
@@ -1832,9 +1852,10 @@ def return_may_send(el: object, app: str | None = None) -> bool:
 
 
 def is_focus_key(cmd: Command) -> bool:
-    """`press` or `hold` of Space or Return: it presses whatever has focus."""
+    """`press` or `hold` of Space or Return, or a press of a chord that
+    submits like Return (RETURN_CHORDS): it presses whatever has focus."""
     if cmd.verb == "press":
-        return bool(set(cmd.args["keys"]) & FOCUS_KEYS)
+        return bool(set(cmd.args["keys"]) & FOCUS_KEYS) or return_chord(cmd.args["keys"])
     return cmd.verb == "hold" and cmd.args.get("key") in FOCUS_KEYS
 
 
@@ -1915,9 +1936,6 @@ def _tab_then_press(text: str) -> bool:
 # asks.
 TYPED_LINE_CAP = 4000
 TYPED_LINE_NOTE = " (the whole typed line)"
-# Control+M is a carriage return and Control+J a line feed in a terminal: both
-# run the line like Return.
-RETURN_CHORDS = [{"control", "m"}, {"control", "j"}]
 
 
 @dataclass
@@ -2878,8 +2896,8 @@ class SafetyGate:
 
     def enters_line(self, cmd: Command) -> bool:
         """The line runs: Return goes down (`press` or `hold` of it, or typed
-        text with a line break), or Control+M or Control+J, as a combo or as a
-        typed m or j under a held Control."""
+        text with a line break), or a RETURN_CHORDS chord (Control+M, J or O),
+        as a combo or as a typed m, j or o under a held Control."""
         if cmd.verb == "press":
             keys = {_unside(k) for k in cmd.args["keys"]}
         elif cmd.verb == "hold":
@@ -2887,14 +2905,11 @@ class SafetyGate:
         elif cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             if "control" in self.held_keys():
-                return any(typed_key(ch) in ("m", "j", "return") for ch in text)
+                return any(typed_key(ch) in ("m", "j", "o", "return") for ch in text)
             return has_line_break(text)
         else:
             return False
-        if "return" in keys:
-            return True
-        keys |= self.held_keys() & {"control"}
-        return any(c <= keys for c in RETURN_CHORDS)
+        return return_chord(keys | (self.held_keys() & {"control"}))
 
     def keys_down(self, cmd: Command, held: Iterable[str] = ()) -> set[str]:
         """The keys a press or key hold puts down together, with the keys
@@ -3563,7 +3578,8 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
-            if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
+            returns = presses_return(cmd, self.held_keys(held))
+            if not floor and (presses_focus(cmd) or returns) and not command_element(cmd) and not targets and not under:
                 floor = "the focused element is unknown"
             if not floor and cmd.verb in TEXT_VERBS and presses_focus(cmd):
                 # The client reports a button has focus: a typed space or line
@@ -3571,19 +3587,25 @@ class SafetyGate:
                 # Return press has the button as its target already: its name
                 # decides (Delete, Send ask; Save does not).
                 floor = focused_button(reported)
-            if not floor and presses_return(cmd):
+            if not floor and returns:
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
                 # it run. It asks like unknown focus does, unless
                 # the field is a single-line search or address field, or a
                 # plain Return (Shift at most) in a document or text area of
-                # an editor app the client named.
+                # an editor app the client named. Control+M, J and O submit
+                # like Return and are never plain. In a terminal it runs the
+                # line (TERMINAL_ROLES).
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
                 editor = app if plain and self.platform == "macos" else None
-                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
+                els = self._elements(cmd, targets)
+                field = next((el for el in els if return_may_send(el, editor)), None)
+                term = next((el for el in els if str(el.get("role") or "") in TERMINAL_ROLES), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+                elif term is not None:
+                    floor = f"the focused element is {element_describe(term)}, where Return runs the line"
             if (
                 not floor
                 and self.untasked

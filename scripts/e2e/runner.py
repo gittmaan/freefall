@@ -38,6 +38,8 @@ end-state check, the agent's claim (done, asked, stuck, error, timeout) and a
 failure cause from the taxonomy; a false done (claimed done, check failed) is
 always counted. --taxonomy prints the ranked cause table; --tag real selects
 the real-tasks set (tests/e2e_macos/real), which the default never includes.
+--platform macos|windows|linux narrows the selection to one platform's cases
+after --tag; the re-check of a --results file uses the same narrowed selection.
 """
 
 from __future__ import annotations
@@ -67,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--cases", type=int, metavar="N", help="the first N cases by id (the suite has 100); all when omitted"
     )
     p.add_argument("--tag", help="only cases with any of these tags, comma-separated (e.g. queue,wait)")
+    p.add_argument(
+        "--platform",
+        choices=real_words.PLATFORMS,
+        help="only this platform's cases, after --tag (a case without one is macos); a re-check uses it too",
+    )
     p.add_argument("--id", action="append", default=[], help="only this case (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="list and validate the cases; run nothing")
     p.add_argument("--check", action="store_true", help="exit 0 only when every selected case passes")
@@ -241,6 +248,8 @@ def pick(args) -> list[dict]:
         # The real set is its own selection: the default stays the 100.
         all_cases = all_cases + suite.load(suite.REAL_DIR)
     chosen = suite.select(all_cases, tags=tags, ids=args.id)
+    if getattr(args, "platform", None):
+        chosen = [c for c in chosen if c.get("platform", "macos") == args.platform]
     if args.cases is not None:
         if args.cases > len(chosen):
             raise CaseError(f"asked for {args.cases} cases, the selection has {len(chosen)}")

@@ -85,6 +85,7 @@ from ..safety.gate import (
     leaves_field_at,
     pastes,
     presses_focus,
+    presses_return,
     prompt_label,
     risky,
     secure_field,
@@ -1753,13 +1754,15 @@ class Brain:
 
     def needs_focus(self, cmd: Command) -> bool:
         """The gate reads keyboard focus for this line (_plan's focus
-        targets): Space or Return, a typed space or line break, a paste."""
+        targets): Space or Return (or a chord that submits like it, as
+        Control+M does), a typed space or line break, a paste."""
         v, a = cmd.verb, cmd.args
+        held = self._planned_held
         if v == "press":
             keys = set(a["keys"])
-            return bool(keys & FOCUS_KEYS) or pastes(keys)
+            return bool(keys & FOCUS_KEYS) or pastes(keys) or presses_return(cmd, held)
         if v == "hold":
-            return a.get("key") in FOCUS_KEYS
+            return a.get("key") in FOCUS_KEYS or presses_return(cmd, held)
         return v in ("type", "el_type") and any(c in a["text"] for c in " \n\r")
 
     def _focused(self) -> list[dict]:
@@ -1822,7 +1825,11 @@ class Brain:
         # (`offscreen`): "Card number" up the page makes "Expiry date" ask.
         screen = [*self.table.elements.values(), *self.table.offscreen] if self.table is not None else []
         out: list[dict | None] = []
-        focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
+        focus_key = (
+            (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS))
+            or (v == "hold" and a.get("key") in FOCUS_KEYS)
+            or presses_return(cmd, held)  # Control+M, J or O submit like Return
+        )
         if v in ("press", "hold", "type", "el_type"):
             self._focus_at[id(cmd)] = self._focused()
         if v in ("click", "double") and "x" in a:
