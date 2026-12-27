@@ -1,9 +1,6 @@
 # cargo-deny policy for the Rust clients (make ci-deps, CI job "security").
 # Advisories: any RustSec advisory, unmaintained or yanked crate fails.
 # Licenses: permissive only. Sources: crates.io only, no git dependencies.
-# The Linux client moved to zbus 6.9.0 (RUSTSEC-2026-0724, D-Bus
-# denial-of-service), so the three "folded into zbus 6" notices below are
-# gone; the ignores stay until the next cargo-deny run without them.
 
 [graph]
 all-features = false
@@ -13,7 +10,17 @@ version = 2
 yanked = "deny"
 unmaintained = "all"
 # Each ignore names one advisory and why; any other advisory fails the gate.
-ignore = []
+ignore = [
+  # The Linux client (AT-SPI and portals over D-Bus) pins zbus =5.19.0, the
+  # last release with the blocking API the client uses. zbus 6 (6.9.0 fixes
+  # RUSTSEC-2026-0724, a D-Bus denial-of-service) folds these crates into
+  # zbus itself and drops the blocking API. Ignored until the client is
+  # ported to zbus 6's async API, then delete all four lines together.
+  { id = "RUSTSEC-2026-0724", reason = "zbus D-Bus DoS: fixed in 6.9.0, which drops the blocking API the client uses; port the client first" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus 6; we pin zbus =5.19.0 until the port" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names: folded into zbus 6; we pin zbus =5.19.0 until the port" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: folded into zbus 6; we pin zbus =5.19.0 until the port" },
+]
 
 [licenses]
 version = 2
