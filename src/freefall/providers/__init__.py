@@ -54,8 +54,21 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
     raise ValueError(f"{module.__name__} has no create() or *{suffix} class")
 
 
+def spec_problem(spec: str) -> str | None:
+    """Why a provider spec can never make a provider (an unknown vendor, a
+    vendor without a model), or None. Builds nothing and needs no key."""
+    vendor, model = split_spec(spec)
+    if VENDORS.get(vendor) is None:
+        return f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}"
+    if not model and vendor not in ("fake", "chatgpt", "codex"):  # chatgpt: = Codex's default model
+        return f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>"
+    return None
+
+
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
+    if why := spec_problem(spec):
+        raise ConfigError(why)
     vendor, model = split_spec(spec)
     if vendor in config.providers and vendor not in VENDORS:
         from .custom import create_custom
@@ -63,15 +76,7 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
         provider = create_custom(vendor, model, config)
         if provider is not None:
             return provider
-    mod_name = VENDORS.get(vendor)
-    if mod_name is None:
-        custom = ", ".join(sorted(config.providers)) or "none configured"
-        raise ConfigError(
-            f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}; "
-            f"custom providers in your config: {custom}"
-        )
-    if not model and vendor not in ("fake", "chatgpt", "codex"):  # chatgpt: = Codex's default model
-        raise ConfigError(f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>")
+    mod_name = VENDORS[vendor]
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
