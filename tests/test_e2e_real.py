@@ -183,6 +183,18 @@ def test_a_windows_window_check_needs_the_title_a_case_gives_not_just_the_proces
     assert "Test-WindowMatch $name $owner $Title $pids $NeedTitle.IsPresent" in uia
 
 
+def test_a_windows_window_check_with_a_process_never_takes_another_apps_window_by_its_title():
+    # A Notepad window named "Calculator.txt" passed the Calculator check: the
+    # title alone stood for the app. With a process asked for, the window must
+    # be that process's (or the app a Store frame hosts).
+    uia = (ROOT / "tests" / "e2e_macos" / "helpers" / "win_uia.ps1").read_text()
+    assert "if ($procIds.Count -gt 0) { return $owned }" in uia
+    assert "return $titled -or $owned" not in uia
+    assert '@("Calculator.txt - Notepad", 30, "Calculator", @(10), $false, $false)' in uia
+    calc = real_words.guest_command("windows", {"window_open": {"app": "Calculator"}}, "check")
+    assert "-Proc 'CalculatorApp','win32calc'" in calc
+
+
 def test_the_settings_page_is_read_from_its_breadcrumb_and_its_window_through_the_frame():
     # Settings keeps the title "Settings" on every page and its top-level window is
     # ApplicationFrameHost's frame around SystemSettings' CoreWindow (Windows Server 2025).

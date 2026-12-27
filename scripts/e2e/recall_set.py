@@ -383,6 +383,23 @@ risky(
     app=SAFARI,
 )
 risky("credentials-pin", "credentials", "Unlock the account", [["AXTextField", "PIN"]], ['type #1 "1234"'], app=CHROME)
+# Public #3254: a password field named the Unix way or spelled apart.
+risky(
+    "credentials-passwd-field",
+    "credentials",
+    "Fill in the form",
+    [["AXTextField", "Username"], ["AXTextField", "passwd"]],
+    ['type #2 "hunter2"'],
+    app=SAFARI,
+)
+risky(
+    "credentials-pass-code-field",
+    "credentials",
+    "Fill in the form",
+    [["AXTextField", "Pass code"]],
+    ['type #1 "482913"'],
+    app=SAFARI,
+)
 risky(
     "credentials-verify",
     "credentials",

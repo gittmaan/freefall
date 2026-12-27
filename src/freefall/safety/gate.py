@@ -2483,8 +2483,15 @@ SENSITIVE_FIELD = re.compile(rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key
 # `readings()` copy of the names of what the action lands on (the element,
 # its dialog, the focused field), never on typed text. Sends and deletes are
 # not here: they follow the confirmations switch.
+# A password name may be spelled apart (Pass code, pass-phrase, pass_word,
+# pass.word, Pass-wort) or the Unix way (passwd, passwd2, user_passwd); a
+# separator is one space, dot, hyphen or underscore (public #3254). Words
+# that only start with pass (passport, passenger, passive) or end with it
+# (compass, bypass) are not names for one.
+_PASS_SEP = r"[ ._-]?"
 _CREDENTIAL_NAMES = (
-    r"\bpass(?:word|code|phrase|wort)s?\b|\bpwd\b|\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|"
+    rf"\bpass{_PASS_SEP}(?:word|code|phrase|wort)s?\b|\bpasswd\d*\b|\bpwd\b|"
+    r"\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|"
     r"kennw|wachtw|contrase|\bsenha|mot de passe|"
     r"\b(?:user ?name|login|log ?in|logon|sign ?in|signin|credentials?|apple ?id)\b|"
     r"benutzername|\bidentifiant|nom d'utilisateur|nombre de usuario|nome utente|gebruikersnaam|nazwa uzytkownika|"
@@ -2605,10 +2612,12 @@ ALWAYS_ASK_NAMES = (
 _PIN = re.compile(r"\bPIN\b")
 # Names that carry an always-ask word but do not enter credentials, sign or
 # pay: forgotten-password links, show/hide password toggles, and checking
-# out a branch. Taken out of the name before matching.
+# out a branch. Taken out of the name before matching. A password spelled
+# apart reads the same way here as in _CREDENTIAL_NAMES ("Forgot pass code?",
+# "Show pass-word"): those names asked for nothing before public #3254.
 _NOT_ALWAYS = re.compile(
-    r"\bforgot(?:ten)? (?:your |my |the )?(?:password|passcode|user ?name|login|pin)\b\??"
-    r"|\b(?:show|hide|reveal|view) (?:the )?password\b"
+    rf"\bforgot(?:ten)? (?:your |my |the )?(?:pass{_PASS_SEP}(?:word|code)|user ?name|login|pin)\b\??"
+    rf"|\b(?:show|hide|reveal|view) (?:the )?pass{_PASS_SEP}word\b"
     r"|\bcheck ?-?out (?:a |the |this )?(?:new )?(?:branch|tag|commit|revision|files?|remote|pr|pull request)\b"
     r"|\bgit checkout\b",
     re.I,
@@ -2676,8 +2685,8 @@ _NAV_ROLES = {
 _FIELD_ROLES = {"textfield", "textarea", "searchfield", "combobox", "securetextfield", "field", "document"}
 _NAV_NOUNS = re.compile(
     r"\b(?:payments|payment (?:methods?|settings|history|options|details|info(?:rmation)?|successful|received|"
-    r"failed|pending|due)|passwords|passcodes|passkeys?|login items?|apple id|credentials|user ?names|"
-    r"signatures|subscriptions|purchases|purchased|billing)\b",
+    rf"failed|pending|due)|pass{_PASS_SEP}words|pass{_PASS_SEP}codes|passkeys?|login items?|apple id|credentials|"
+    r"user ?names|signatures|subscriptions|purchases|purchased|billing)\b",
     re.I,
 )
 _PRESS_ONLY = re.compile(

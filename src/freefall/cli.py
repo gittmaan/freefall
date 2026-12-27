@@ -1856,8 +1856,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--allow-remote",
         action="store_true",
-        help="allow a non-loopback --host. The brain has no login for other machines; only use on a trusted "
-        "network (FREEFALL_ALLOW_REMOTE_WS=1 in the environment does the same)",
+        help="allow a non-loopback --host on a trusted network. Needs FREEFALL_MCP_TOKEN (32+ printable ASCII "
+        "characters): every client must send it as Authorization: Bearer <token> "
+        "(FREEFALL_ALLOW_REMOTE_WS=1 in the environment does the same as this flag). Freefall's own clients do "
+        "not send the token yet, so reach a remote brain through an SSH tunnel to its loopback port",
     )
     serve.add_argument("--port", type=int, default=8765)
     for key in ("provider", "decider", "stt", "config"):

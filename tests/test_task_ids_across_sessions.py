@@ -48,7 +48,7 @@ class _Writer:
 async def control(hub, **req):
     """One MCP control request, as the bridge sends it over the brain's socket."""
     reader = asyncio.StreamReader()
-    reader.feed_data(json.dumps(req).encode() + b"\n")
+    reader.feed_data(json.dumps({**req, "token": hub.control_token}).encode() + b"\n")
     reader.feed_eof()
     w = _Writer()
     await hub.control(reader, w)
